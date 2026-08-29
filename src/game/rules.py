@@ -205,14 +205,15 @@ class Rules:
     def _is_lion_jump_blocked(self, from_col: int, from_row: int,
                               to_col: int, to_row: int, piece: Piece,
                               pieces: dict[tuple[int, int], Piece]) -> bool:
-        """Check if lion jump is blocked by a weaker piece."""
-        if from_row == to_row:
-            between = self.board.get_positions_between(
-                from_col, from_row, to_col, to_row)
-            for pos in between:
-                blocker = pieces.get((pos.col, pos.row))
-                if blocker and blocker.player != piece.player:
-                    return True
+        """Check if lion jump is blocked by a rat in water on its path."""
+        between = self.board.get_positions_between(
+            from_col, from_row, to_col, to_row)
+        for pos in between:
+            blocker = pieces.get((pos.col, pos.row))
+            # A rat sitting in the water on the jump path blocks the lion.
+            if blocker and blocker.piece_type == PieceType.RAT and \
+                    self.board.is_water(pos.col, pos.row):
+                return True
         return False
 
     def _is_tiger_jump_blocked(self, from_col: int, from_row: int,

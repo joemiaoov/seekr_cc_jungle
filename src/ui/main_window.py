@@ -4,9 +4,10 @@ The main application window integrating all UI components.
 """
 
 from PyQt6.QtWidgets import (QMainWindow, QWidget, QHBoxLayout, QVBoxLayout,
-                             QMenuBar, QMenu, QMessageBox, QLabel)
+                             QMenuBar, QMenu, QMessageBox, QLabel, QSizePolicy,
+                             QApplication)
 from PyQt6.QtCore import Qt, QTimer
-from PyQt6.QtGui import QAction
+from PyQt6.QtGui import QAction, QFont, QIcon
 import sys
 
 # Determine import style based on how the code is being run
@@ -49,27 +50,75 @@ class MainWindow(QMainWindow):
     def _setup_ui(self):
         """Set up the main window UI."""
         self.setWindowTitle("Jungle (Dou Shou Qi)")
+        self.setWindowIconText("Jungle")
         self.setMinimumSize(self.config.min_window_width,
                            self.config.min_window_height)
         self.resize(self.config.window_width, self.config.window_height)
+
+        # Apply a clean font globally
+        QApplication.instance().setFont(QFont("Segoe UI", 9))
 
         central = QWidget()
         self.setCentralWidget(central)
 
         main_layout = QHBoxLayout(central)
+        main_layout.setContentsMargins(12, 12, 12, 12)
+        main_layout.setSpacing(12)
 
+        # Board takes the expanding space
         self.board_widget = BoardWidget(self.config)
+        self.board_widget.setSizePolicy(QSizePolicy.Policy.Expanding,
+                                        QSizePolicy.Policy.Expanding)
         self.board_widget.piece_clicked.connect(self._on_piece_clicked)
         self.board_widget.move_requested.connect(self._on_move_requested)
         main_layout.addWidget(self.board_widget, stretch=1)
 
+        # Game panel on the right
         self.game_panel = GamePanel()
+        self.game_panel.setSizePolicy(QSizePolicy.Policy.Preferred,
+                                      QSizePolicy.Policy.Minimum)
         self.game_panel.new_game_requested.connect(self._on_new_game_requested)
         self.game_panel.board_flip_toggled.connect(self._on_board_flip_toggled)
         self.game_panel.difficulty_changed.connect(self._on_difficulty_changed)
         main_layout.addWidget(self.game_panel)
 
         self.statusBar().showMessage("Welcome to Jungle! Your turn.")
+        self._apply_window_style()
+
+    def _apply_window_style(self):
+        """Apply visual styling to the main window chrome."""
+        self.setStyleSheet("""
+            QMainWindow {
+                background: #1e293b;
+            }
+            QMenuBar {
+                background: #0f172a;
+                color: #cbd5e1;
+                border-bottom: 1px solid #334155;
+                padding: 2px 8px;
+            }
+            QMenuBar::item:selected {
+                background: #334155;
+            }
+            QMenuBar::item:pressed {
+                background: #475569;
+            }
+            QMenu {
+                background: #1e293b;
+                color: #cbd5e1;
+                border: 1px solid #334155;
+                padding: 4px;
+            }
+            QMenu::item:selected {
+                background: #334155;
+            }
+            QStatusBar {
+                background: #0f172a;
+                color: #94a3b8;
+                border-top: 1px solid #334155;
+                padding: 4px 8px;
+            }
+        """)
 
     def _setup_menu(self):
         """Set up the menu bar."""
@@ -306,7 +355,7 @@ class MainWindow(QMainWindow):
 
 <h3>Credits</h3>
 <ul>
-<li><b>Model:</b> seekr-qwen3.5-397b-a17b</li>
+<li><b>Model:</b> seekr-laguna-s-2.1</li>
 <li><b>Code Agent:</b> Claude Code (Anthropic)</li>
 <li><b>Framework:</b> PyQt6</li>
 </ul>

@@ -56,8 +56,8 @@ class TestPiece:
 
         assert rat.can_capture(elephant)
 
-    def test_same_rank_mutual_capture(self):
-        """Test same rank results in mutual capture."""
+    def test_same_rank_attacker_wins(self):
+        """Test same rank: the attacker wins the capture (no mutual removal)."""
         lion1 = Piece(PieceType.LION, Player.TOP)
         lion2 = Piece(PieceType.LION, Player.BOTTOM)
 

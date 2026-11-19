@@ -3,9 +3,12 @@ Tests for the Game State module.
 """
 
 import pytest
+from copy import deepcopy
+
 from src.game.game_state import Game, GameState
 from src.game.piece import Piece, PieceType, Player
 from src.game.move import Move
+from src.game.rules import Rules
 
 
 class TestGame:
@@ -206,6 +209,66 @@ class TestGame:
         assert len(original_state.move_history) == 0
 
 
+class TestDrawRules:
+    """Threefold repetition and the half-move cap turn shuffling AI games
+    into draws instead of letting them run forever."""
+
+    def test_threefold_repetition_is_a_draw(self):
+        """A position occurring for the third time ends the game as a draw."""
+        game = Game(human_first=True)
+        # Two tigers shuttling back and forth make the initial position
+        # recur; verify the game is called a draw the third time it appears.
+        game.state.pieces = {
+            (1, 1): Piece(PieceType.TIGER, Player.BOTTOM),
+            (7, 9): Piece(PieceType.TIGER, Player.TOP),
+        }
+        game.state.move_history.clear()
+        game.state.current_player = Player.BOTTOM
+        game._position_counts = {
+            Rules.position_key(game.state.pieces, Player.BOTTOM): 1,
+        }
+
+        # Shuttle both tigers back and forth: (1,1)<->(2,1) and (7,9)<->(6,9).
+        # After six plies the initial position occurs for the third time.
+        sequence = [
+            Move(1, 1, 2, 1), Move(7, 9, 6, 9),
+            Move(2, 1, 1, 1), Move(6, 9, 7, 9),
+            Move(1, 1, 2, 1), Move(7, 9, 6, 9),
+            Move(2, 1, 1, 1), Move(6, 9, 7, 9),
+        ]
+        for mv in sequence:
+            if game.is_game_over:
+                break
+            assert game.make_move(mv), f"expected {mv} to be legal"
+
+        assert game.is_game_over
+        assert game.winner is None
+        assert game.draw_reason == "repetition"
+
+    def test_ply_limit_declares_a_draw(self):
+        """A game that hits the half-move cap is a draw."""
+        game = Game(human_first=True, max_plies=4)
+        for _ in range(4):
+            assert not game.is_game_over
+            moves = game.get_legal_moves()
+            assert moves, "expected legal moves before the cap"
+            assert game.make_move(moves[0])
+
+        assert game.is_game_over
+        assert game.winner is None
+        assert game.draw_reason == "ply_limit"
+
+    def test_deepcopy_of_game_gets_independent_repetition_counts(self):
+        game = Game(human_first=True)
+        clone = deepcopy(game)
+        assert clone._position_counts == game._position_counts
+        assert clone._position_counts is not game._position_counts
+
+    def test_initial_position_counts_once(self):
+        game = Game(human_first=True)
+        assert sum(game._position_counts.values()) == 1
+
+
 class TestGameIntegration:
     """Integration tests for complete game flow."""
 
@@ -240,7 +303,7 @@ class TestGameCompletion:
         game = Game(human_first=True)
         ai = AIEngine(ai_player=Player.TOP, max_depth=3, time_limit=0.3)
 
-        max_moves = 80
+        max_moves = 400
         move_count = 0
         while not game.is_game_over and move_count < max_moves:
             moves = game.get_legal_moves()
@@ -256,13 +319,34 @@ class TestGameCompletion:
                 game.make_move(move)
             move_count += 1
 
-        # Either game ended or hit move cap
-        assert move_count > 0
-        if game.is_game_over:
-            assert game.winner in (Player.TOP, Player.BOTTOM)
-        else:
-            # Stalemate: no legal moves
-            assert not game.get_legal_moves()
+        # The repetition / ply-limit draw rule guarantees the game ends.
+        assert game.is_game_over
+        assert game.winner in (Player.TOP, Player.BOTTOM, None)
+
+    def test_full_game_ai_vs_ai_terminates(self):
+        """Two AI engines must reach a terminal position, not shuffle forever."""
+        from src.ai.engine import AIEngine
+        game = Game(human_first=True)
+        engines = {
+            Player.TOP: AIEngine(ai_player=Player.TOP, max_depth=1,
+                                 time_limit=0.2),
+            Player.BOTTOM: AIEngine(ai_player=Player.BOTTOM, max_depth=1,
+                                    time_limit=0.2),
+        }
+
+        safety = game.max_plies + 10  # the ply cap must fire before this
+        plies = 0
+        while not game.is_game_over and plies < safety:
+            side = game.current_player
+            move = engines[side].get_best_move(game.get_all_pieces())
+            if move is None:
+                game.force_no_moves_loss()
+                break
+            assert game.make_move(move)
+            plies += 1
+
+        assert game.is_game_over
+        assert game.winner in (Player.TOP, Player.BOTTOM, None)
 
     def test_win_by_obstacle_no_moves(self):
         """A player with no legal moves loses."""

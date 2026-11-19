@@ -5,25 +5,57 @@ Defines the board layout, terrain types, and position utilities.
 
 from enum import Enum
 from dataclasses import dataclass
-from typing import Optional, List, Tuple
+from typing import List
 
 
 class Terrain(Enum):
     """Terrain types on the board."""
     LAND = "land"       # Normal land
     RIVER = "river"     # Water/river
-    TRAP = "trap"       # Player's trap
-    DEN = "den"         # Player's den
+    TRAP = "trap"       # A player's trap (guards that player's den)
+    DEN = "den"         # A player's den
 
 
-# Board dimensions
 BOARD_WIDTH = 7   # Columns 1-7
 BOARD_HEIGHT = 9  # Rows 1-9
 BOARD_COLS = BOARD_WIDTH
 BOARD_ROWS = BOARD_HEIGHT
 
+# Trap squares owned by each player (the traps guarding that player's den).
+TOP_TRAPS = frozenset({(3, 9), (5, 9), (4, 8)})
+BOTTOM_TRAPS = frozenset({(3, 1), (5, 1), (4, 2)})
+TOP_DEN = (4, 9)
+BOTTOM_DEN = (4, 1)
 
-@dataclass
+
+def _build_flat_terrain():
+    """Module-level flat terrain grid: index [row][col] -> Terrain.
+
+    Padded with a one-square border of LAND so callers can index without
+    bounds checks for the interior; out-of-board queries still go through
+    ``Board.get_terrain`` which validates.
+    """
+    grid = [[Terrain.LAND] * (BOARD_WIDTH + 1) for _ in range(BOARD_HEIGHT + 1)]
+    for col in (2, 3, 5, 6):
+        for row in (4, 5, 6):
+            grid[row][col] = Terrain.RIVER
+    for (col, row) in TOP_TRAPS | BOTTOM_TRAPS:
+        grid[row][col] = Terrain.TRAP
+    grid[TOP_DEN[1]][TOP_DEN[0]] = Terrain.DEN
+    grid[BOTTOM_DEN[1]][BOTTOM_DEN[0]] = Terrain.DEN
+    return grid
+
+
+_FLAT_TERRAIN = _build_flat_terrain()
+
+# Neighbour offsets in (dc, dr).
+ORTHO_DELTAS = ((0, 1), (0, -1), (1, 0), (-1, 0))
+
+# Row-major indices of the two dens and of every trap, precomputed.
+_DEN_SQUARES = (TOP_DEN, BOTTOM_DEN)
+
+
+@dataclass(frozen=True)
 class Position:
     """Represents a position on the board."""
     col: int  # 1-7
@@ -32,14 +64,6 @@ class Position:
     def is_valid(self) -> bool:
         """Check if position is within board bounds."""
         return 1 <= self.col <= BOARD_WIDTH and 1 <= self.row <= BOARD_HEIGHT
-
-    def __eq__(self, other) -> bool:
-        if not isinstance(other, Position):
-            return False
-        return self.col == other.col and self.row == other.row
-
-    def __hash__(self) -> int:
-        return hash((self.col, self.row))
 
     def __tuple__(self) -> tuple:
         return (self.col, self.row)
@@ -51,174 +75,150 @@ class Board:
 
     Board layout (7 columns x 9 rows):
     - Rivers at columns 2-3 and 5-6, rows 4-6
-    - Dens at (4, 1) for bottom player and (4, 9) for top player
-    - Traps surround each den
+    - Dens at (4, 1) for the bottom player and (4, 9) for the top player
+    - Three traps guarding each den
     """
 
     def __init__(self):
-        """Initialize the board with terrain."""
-        self._terrain: List[List[Terrain]] = [[Terrain.LAND] * (BOARD_HEIGHT + 1)
-                                               for _ in range(BOARD_WIDTH + 1)]
-        self._setup_terrain()
+        """Initialize the board with a flat terrain lookup table."""
+        # Kept as attributes so existing callers (and tests) that reach into
+        # the board still find a 2-D structure; the hot paths use the module
+        # level `_FLAT_TERRAIN` instead.
+        self._terrain: List[List[Terrain]] = [
+            [_FLAT_TERRAIN[row][col] for row in range(BOARD_HEIGHT + 1)]
+            for col in range(BOARD_WIDTH + 1)
+        ]
 
-    def _setup_terrain(self):
-        """Set up the board terrain."""
-        # Rivers: columns 2-3, rows 4-6 (left river)
-        for col in [2, 3]:
-            for row in [4, 5, 6]:
-                self._terrain[col][row] = Terrain.RIVER
-
-        # Rivers: columns 5-6, rows 4-6 (right river)
-        for col in [5, 6]:
-            for row in [4, 5, 6]:
-                self._terrain[col][row] = Terrain.RIVER
-
-        # Top player traps (surrounding den at (4, 9))
-        self._terrain[3][9] = Terrain.TRAP
-        self._terrain[5][9] = Terrain.TRAP
-        self._terrain[4][8] = Terrain.TRAP
-
-        # Bottom player traps (surrounding den at (4, 1))
-        self._terrain[3][1] = Terrain.TRAP
-        self._terrain[5][1] = Terrain.TRAP
-        self._terrain[4][2] = Terrain.TRAP
-
-        # Top player den
-        self._terrain[4][9] = Terrain.DEN
-
-        # Bottom player den
-        self._terrain[4][1] = Terrain.DEN
-
+    # ------------------------------------------------------------------
+    # Terrain queries
+    # ------------------------------------------------------------------
     def get_terrain(self, col: int, row: int) -> Terrain:
         """Get the terrain at the given position."""
-        if not Position(col, row).is_valid():
+        if not (1 <= col <= BOARD_WIDTH and 1 <= row <= BOARD_HEIGHT):
             raise ValueError(f"Invalid position: ({col}, {row})")
-        return self._terrain[col][row]
+        return _FLAT_TERRAIN[row][col]
 
     def get_terrain_at(self, pos: Position) -> Terrain:
         """Get the terrain at the given position."""
         return self.get_terrain(pos.col, pos.row)
 
     def is_river(self, col: int, row: int) -> bool:
-        """Check if position is river."""
-        return self.get_terrain(col, row) == Terrain.RIVER
-
-    def is_trap(self, col: int, row: int) -> bool:
-        """Check if position is a trap."""
-        return self.get_terrain(col, row) == Terrain.TRAP
-
-    def is_den(self, col: int, row: int) -> bool:
-        """Check if position is a den."""
-        return self.get_terrain(col, row) == Terrain.DEN
+        return _FLAT_TERRAIN[row][col] is Terrain.RIVER
 
     def is_water(self, col: int, row: int) -> bool:
-        """Check if position is water (river)."""
-        return self.is_river(col, row)
+        return _FLAT_TERRAIN[row][col] is Terrain.RIVER
 
-    def get_adjacent_positions(self, col: int, row: int) -> List[Position]:
-        """Get all orthogonally adjacent positions (up, down, left, right)."""
+    def is_trap(self, col: int, row: int) -> bool:
+        return _FLAT_TERRAIN[row][col] is Terrain.TRAP
+
+    def is_den(self, col: int, row: int) -> bool:
+        return _FLAT_TERRAIN[row][col] is Terrain.DEN
+
+    def trap_owner(self, col: int, row: int):
+        """Return 'top' / 'bottom' if (col, row) is that side's trap, else None."""
+        if (col, row) in TOP_TRAPS:
+            return 'top'
+        if (col, row) in BOTTOM_TRAPS:
+            return 'bottom'
+        return None
+
+    @staticmethod
+    def den_of(player: str) -> tuple:
+        """Return the den belonging to `player` ('top' or 'bottom')."""
+        return TOP_DEN if player == 'top' else BOTTOM_DEN
+
+    @staticmethod
+    def enemy_den_of(player: str) -> tuple:
+        """Return the den `player` is trying to reach."""
+        return BOTTOM_DEN if player == 'top' else TOP_DEN
+
+    # ------------------------------------------------------------------
+    # Movement helpers
+    # ------------------------------------------------------------------
+    def get_adjacent_positions(self, col: int, row: int):
+        """Get all orthogonally adjacent in-board positions.
+
+        Returns a list of (col, row) tuples — deliberately not ``Position``
+        objects, since this is on the hottest path in the move generator.
+        """
         positions = []
-        for dc, dr in [(0, 1), (0, -1), (1, 0), (-1, 0)]:
-            new_col, new_row = col + dc, row + dr
-            pos = Position(new_col, new_row)
-            if pos.is_valid():
-                positions.append(pos)
+        for dc, dr in ORTHO_DELTAS:
+            c, r = col + dc, row + dr
+            if 1 <= c <= BOARD_WIDTH and 1 <= r <= BOARD_HEIGHT:
+                positions.append((c, r))
         return positions
 
-    def get_lion_jump_positions(self, col: int, row: int) -> List[Position]:
+    def _jump_targets(self, col: int, row: int, directions, max_span: int):
         """
-        Get positions the lion can jump to across rivers.
+        Generic river-jump generator.
 
-        Per the ruleset:
-        - Lion can jump horizontally 4 columns across the river.
-        - Lion can jump vertically 3 rows across the river.
-        The lion is stronger than the tiger and may jump in both axes; the
-        tiger jumps only vertically (3 rows).
+        A jump starts on a non-water square, crosses at least one contiguous
+        run of water squares in a straight line, and lands on the first
+        non-water square beyond it. The whole span may not exceed `max_span`.
+
+        Returns a list of (col, row) tuples.
         """
-        jumps = []
+        targets = []
+        if self.is_water(col, row):
+            return targets
 
-        # Horizontal jumps across the left river block (cols 2-3).
-        # Landing on the far bank (col 4) or skipping to col 5 (right river).
-        if col == 1 and row in [4, 5, 6]:
-            jumps.append(Position(4, row))   # 1 -> 4 (lands on far bank past cols 2-3)
-            jumps.append(Position(5, row))   # 1 -> 5 (spans left river cols 2-3)
-        elif col == 5 and row in [4, 5, 6]:
-            jumps.append(Position(1, row))
+        flat = _FLAT_TERRAIN
+        for dc, dr in directions:
+            span = 0
+            c, r = col + dc, row + dr
+            crossed_water = False
+            while 1 <= c <= BOARD_WIDTH and 1 <= r <= BOARD_HEIGHT:
+                span += 1
+                if flat[r][c] is Terrain.RIVER:
+                    if span > max_span:
+                        break
+                    crossed_water = True
+                    c += dc
+                    r += dr
+                    continue
+                if crossed_water and span <= max_span:
+                    targets.append((c, r))
+                break
+        return targets
 
-        # Horizontal jumps across the right river block (cols 5-6).
-        # From the right bank (col 7), jump left to the far bank of the right
-        # river (col 4); from col 4, jump right to the right bank (col 7).
-        if col == 4 and row in [4, 5, 6]:
-            jumps.append(Position(7, row))   # 4 -> 7 (far bank past cols 5-6)
-        elif col == 7 and row in [4, 5, 6]:
-            jumps.append(Position(4, row))   # 7 -> 4 (far bank past cols 5-6)
+    def get_lion_jump_positions(self, col: int, row: int):
+        """Lion jumps: horizontally or vertically across the river.
 
-        # Jumps starting mid-river, landing on a far bank.
-        if col == 2 and row in [4, 5, 6]:
-            jumps.append(Position(6, row))   # 2 -> 6 (spans cols 3-5)
-        elif col == 6 and row in [4, 5, 6]:
-            jumps.append(Position(2, row))
-
-        # Vertical jumps (3 rows across the river)
-        if row == 3 and col in [2, 3]:
-            jumps.append(Position(col, 7))
-        elif row == 7 and col in [2, 3]:
-            jumps.append(Position(col, 3))
-
-        if row == 3 and col in [5, 6]:
-            jumps.append(Position(col, 7))
-        elif row == 7 and col in [5, 6]:
-            jumps.append(Position(col, 3))
-
-        return [p for p in jumps if p.is_valid()]
-
-    def get_tiger_jump_positions(self, col: int, row: int) -> List[Position]:
+        Returns a list of (col, row) tuples.
         """
-        Get positions the tiger can jump to across rivers.
-        Tiger can only jump vertically (3 rows), not horizontally.
+        return self._jump_targets(col, row, [(1, 0), (-1, 0), (0, 1), (0, -1)], 4)
+
+    def get_tiger_jump_positions(self, col: int, row: int):
+        """Tiger jumps: vertically across the river only.
+
+        Returns a list of (col, row) tuples.
         """
-        jumps = []
-
-        # Vertical jumps only (3 rows across)
-        if row == 3 and col in [2, 3]:
-            jumps.append(Position(col, 7))
-        elif row == 7 and col in [2, 3]:
-            jumps.append(Position(col, 3))
-
-        if row == 3 and col in [5, 6]:
-            jumps.append(Position(col, 7))
-        elif row == 7 and col in [5, 6]:
-            jumps.append(Position(col, 3))
-
-        return [p for p in jumps if p.is_valid()]
+        return self._jump_targets(col, row, [(0, 1), (0, -1)], 4)
 
     def is_valid_tiger_jump(self, from_col: int, from_row: int,
                             to_col: int, to_row: int) -> bool:
-        """Check if a tiger jump is valid."""
-        if from_col != to_col:
-            return False
-        jumps = self.get_tiger_jump_positions(from_col, from_row)
-        return any(p.col == to_col and p.row == to_row for p in jumps)
+        return (to_col, to_row) in self.get_tiger_jump_positions(from_col, from_row)
 
     def is_valid_lion_jump(self, from_col: int, from_row: int,
                            to_col: int, to_row: int) -> bool:
-        """Check if a lion jump is valid."""
-        jumps = self.get_lion_jump_positions(from_col, from_row)
-        return any(p.col == to_col and p.row == to_row for p in jumps)
+        return (to_col, to_row) in self.get_lion_jump_positions(from_col, from_row)
 
     def get_positions_between(self, from_col: int, from_row: int,
-                              to_col: int, to_row: int) -> List[Position]:
-        """Get positions between two points (for checking jump paths)."""
+                              to_col: int, to_row: int):
+        """Positions strictly between two points (jump-blocking check).
+
+        Returns a list of (col, row) tuples.
+        """
         positions = []
 
-        if from_col == to_col:  # Vertical move
+        if from_col == to_col:
             step = 1 if to_row > from_row else -1
             for row in range(from_row + step, to_row, step):
-                positions.append(Position(from_col, row))
-        elif from_row == to_row:  # Horizontal move
+                positions.append((from_col, row))
+        elif from_row == to_row:
             step = 1 if to_col > from_col else -1
             for col in range(from_col + step, to_col, step):
-                positions.append(Position(col, from_row))
+                positions.append((col, from_row))
 
         return positions
 

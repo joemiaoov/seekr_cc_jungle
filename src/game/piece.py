@@ -1,11 +1,10 @@
 """
 Piece module for Jungle (Dou Shou Qi) board game.
-Defines piece types, ranks, and comparison logic.
+Defines piece types, ranks, and capture logic.
 """
 
 from enum import Enum
 from dataclasses import dataclass
-from typing import Optional
 
 
 class PieceType(Enum):
@@ -23,7 +22,10 @@ class PieceType(Enum):
 class Player(Enum):
     """Player sides."""
     TOP = "top"       # Uppercase pieces, starts at rows 7-9
-    BOTTOM = "bottom" # Lowercase pieces, starts at rows 1-3
+    BOTTOM = "bottom"  # Lowercase pieces, starts at rows 1-3
+
+    def opponent(self) -> "Player":
+        return Player.BOTTOM if self == Player.TOP else Player.TOP
 
 
 @dataclass
@@ -43,7 +45,7 @@ class Piece:
         symbols = {
             PieceType.RAT: 'R',
             PieceType.CAT: 'C',
-            PieceType.DOG: 'd',
+            PieceType.DOG: 'D',
             PieceType.WOLF: 'W',
             PieceType.LEOPARD: 'P',
             PieceType.TIGER: 'T',
@@ -68,35 +70,46 @@ class Piece:
         }
         return names[self.piece_type]
 
-    def can_capture(self, other: 'Piece') -> bool:
+    def can_capture(self, other: 'Piece', attacker_rank: int = None,
+                    defender_rank: int = None, attacker_in_water: bool = False,
+                    defender_in_water: bool = False) -> bool:
         """
         Determine if this piece can capture another piece.
 
-        Rules:
-        - Same rank: both pieces are removed (mutual capture)
-        - Higher rank captures lower rank
-        - Rat (rank 1) can capture Elephant (rank 8) - special case
-        - Elephant (rank 8) CANNOT capture Rat (rank 1) - special exception
+        Standard rule set (see README and Wikipedia):
+          - Higher rank captures lower rank; equal rank -> attacker wins.
+          - A piece standing on the opponent's trap square has effective rank 0,
+            so any enemy piece may capture it (pass ``defender_rank=0``).
+          - Rat captures the elephant, but only from a land square.
+          - The elephant can never capture the rat, unless the rat is standing
+            on the opponent's trap (handled by ``defender_rank == 0``).
+          - A rat in the water cannot be captured by anything but another rat
+            in the water.
+          - ``attacker_rank``/``defender_rank`` default to the intrinsic rank;
+            callers pass effective ranks (0 for a piece on an enemy trap).
         """
-        # Special case: Rat can capture Elephant
-        if (self.piece_type == PieceType.RAT and
-            other.piece_type == PieceType.ELEPHANT):
+        atk = self.rank if attacker_rank is None else attacker_rank
+        dfn = other.rank if defender_rank is None else defender_rank
+
+        # A rat in the water is only vulnerable to another rat in the water.
+        if defender_in_water:
+            return attacker_in_water and self.piece_type == PieceType.RAT
+
+        # Defender is on the attacker's side's trap square -> effective rank 0.
+        if dfn == 0:
             return True
 
-        # Special case: Elephant cannot capture Rat
+        # Rat takes the elephant, but not from the water.
+        if (self.piece_type == PieceType.RAT and
+                other.piece_type == PieceType.ELEPHANT):
+            return not attacker_in_water
+
+        # Elephant never takes a rat.
         if (self.piece_type == PieceType.ELEPHANT and
-            other.piece_type == PieceType.RAT):
+                other.piece_type == PieceType.RAT):
             return False
 
-        # Normal rank comparison
-        if self.rank > other.rank:
-            return True
-
-        # Same rank: mutual capture
-        if self.rank == other.rank:
-            return True
-
-        return False
+        return atk >= dfn
 
     def can_be_captured_by(self, other: 'Piece') -> bool:
         """Determine if this piece can be captured by another piece."""
@@ -109,14 +122,14 @@ class Piece:
         return f"Piece({self.piece_type.name}, {self.player.value})"
 
 
-def create_initial_pieces() -> dict[tuple[int, int], Piece]:
+def create_initial_pieces() -> dict:
     """
     Create and return the initial piece positions.
     Uses coordinate system: (col, row) where col 1-7, row 1-9.
     """
     pieces = {}
 
-    # TOP PLAYER (rows 7-9, uppercase)
+    # TOP PLAYER (rows 7-9)
     pieces[(1, 9)] = Piece(PieceType.LION, Player.TOP)
     pieces[(7, 9)] = Piece(PieceType.TIGER, Player.TOP)
     pieces[(2, 8)] = Piece(PieceType.DOG, Player.TOP)
@@ -126,7 +139,7 @@ def create_initial_pieces() -> dict[tuple[int, int], Piece]:
     pieces[(5, 7)] = Piece(PieceType.WOLF, Player.TOP)
     pieces[(7, 7)] = Piece(PieceType.ELEPHANT, Player.TOP)
 
-    # BOTTOM PLAYER (rows 1-3, lowercase)
+    # BOTTOM PLAYER (rows 1-3)
     pieces[(1, 3)] = Piece(PieceType.ELEPHANT, Player.BOTTOM)
     pieces[(3, 3)] = Piece(PieceType.WOLF, Player.BOTTOM)
     pieces[(5, 3)] = Piece(PieceType.LEOPARD, Player.BOTTOM)

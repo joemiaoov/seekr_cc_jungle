@@ -108,18 +108,17 @@ class TestRules:
         # Rat should be able to capture elephant
         assert any(m.is_capture and m.to_col == 4 and m.to_row == 5 for m in moves)
 
-    def test_same_rank_mutual_capture(self):
-        """Test that same rank results in mutual capture."""
+    def test_same_rank_attacker_wins(self):
+        """Test that same rank results in the attacker winning."""
         test_pieces = {
             (4, 5): Piece(PieceType.LION, Player.TOP),
             (4, 6): Piece(PieceType.LION, Player.BOTTOM),
         }
 
         moves = self.rules.get_legal_moves(test_pieces, Player.BOTTOM)
-        # Should be able to capture (mutual)
+        # Should be able to capture (attacker wins, no mutual removal)
         capture_moves = [m for m in moves if m.is_capture]
         assert len(capture_moves) > 0
-        assert capture_moves[0].mutual_capture
 
     def test_cannot_capture_own_piece(self):
         """Test that pieces cannot capture their own pieces."""
@@ -139,8 +138,9 @@ class TestRules:
         }
 
         moves = self.rules.get_legal_moves(test_pieces, Player.BOTTOM)
-        # Lion should be able to jump to (5, 4)
-        assert any(m.is_jump and m.to_col == 5 and m.to_row == 4 for m in moves)
+        # Lion jumps across cols 2-3 and lands on (4, 4)
+        assert any(m.is_jump and m.to_col == 4 and m.to_row == 4 for m in moves)
+        assert not any(m.is_jump and m.to_col == 5 and m.to_row == 4 for m in moves)
 
     def test_tiger_jump_vertical_only(self):
         """Test tiger can only jump vertically, not horizontally."""
@@ -196,19 +196,19 @@ class TestRules:
         # Original lion position should be empty
         assert (4, 5) not in new_pieces
 
-    def test_apply_move_mutual_capture(self):
-        """Test applying a mutual capture move."""
+    def test_apply_move_equal_rank_capture(self):
+        """Test applying an equal-rank capture: attacker replaces defender."""
         test_pieces = {
             (4, 5): Piece(PieceType.LION, Player.BOTTOM),
             (4, 6): Piece(PieceType.LION, Player.TOP),
         }
 
-        move = Move(4, 5, 4, 6, is_capture=True, mutual_capture=True)
+        move = Move(4, 5, 4, 6, is_capture=True)
         new_pieces = self.rules.apply_move(test_pieces, move)
 
-        # Both lions should be removed
+        # Attacker survives on the defender's square
+        assert new_pieces[(4, 6)].player == Player.BOTTOM
         assert (4, 5) not in new_pieces
-        assert (4, 6) not in new_pieces
 
     def test_check_win_condition_den(self):
         """Test win condition: reaching enemy den."""

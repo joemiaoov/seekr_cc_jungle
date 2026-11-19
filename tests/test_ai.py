@@ -2,7 +2,10 @@
 Tests for the AI engine.
 """
 
+import random
+
 import pytest
+from src.game.game_state import Game
 from src.game.piece import Piece, PieceType, Player, create_initial_pieces
 from src.game.move import Move
 from src.ai.engine import AIEngine
@@ -41,13 +44,15 @@ class TestEvaluation:
 
     def test_position_evaluation_den_proximity(self):
         """Test position evaluation based on den proximity."""
-        # Piece close to enemy den should be valued higher
+        # Piece close to enemy den should be valued higher.
+        # NOTE: (4, 8) is a TOP trap, where a BOTTOM piece is effectively
+        # rank 0 — use (4, 7) so the proximity bonus is what is measured.
         pieces_close = {
-            (4, 8): Piece(PieceType.TIGER, Player.BOTTOM),  # Close to top den
+            (4, 7): Piece(PieceType.TIGER, Player.BOTTOM),  # Close to top den
         }
 
         pieces_far = {
-            (4, 2): Piece(PieceType.TIGER, Player.BOTTOM),  # Far from top den
+            (4, 3): Piece(PieceType.TIGER, Player.BOTTOM),  # Far from top den
         }
 
         score_close = self.evaluation.evaluate(pieces_close, Player.BOTTOM)
@@ -136,7 +141,8 @@ class TestAIEngine:
         assert ai.max_depth == 4
 
         ai.set_difficulty('hard')
-        assert ai.max_depth == 6
+        assert ai.max_depth == 7
+        assert ai.time_limit == 3.0
 
     def test_nodes_searched(self):
         """Test that nodes are being searched."""
@@ -201,3 +207,44 @@ class TestAIEdgeCases:
         ai_bottom = AIEngine(ai_player=Player.BOTTOM)
         move_bottom = ai_bottom.get_best_move(pieces)
         assert move_bottom is not None
+
+
+class TestAILegalityFuzz:
+    """Fuzz the engine's move legality on reachable positions.
+
+    The engine's contract is: whatever else happens, ``get_best_move`` never
+    returns a move that is not in the side-to-move's legal move list. We walk
+    real games with a random policy and probe the engine at each step.
+    """
+
+    def test_engine_never_returns_illegal_move(self):
+        from src.game.rules import Rules
+        rules = Rules()
+        ai = AIEngine(ai_player=Player.TOP, max_depth=1, time_limit=0.2)
+        rng = random.Random(20240517)
+
+        checked = 0
+        for _ in range(3):  # three independent random playouts
+            game = Game(human_first=True)
+            plies = 0
+            while not game.is_game_over and plies < 120:
+                side = game.current_player
+                pieces = game.get_all_pieces()
+
+                if side is Player.TOP:
+                    move = ai.get_best_move(pieces)
+                    legal = rules.get_legal_moves(pieces, Player.TOP)
+                    assert move is not None, "AI must move while legal moves exist"
+                    assert move in legal, f"illegal move {move} at ply {plies}"
+                    checked += 1
+                moves = game.get_legal_moves()
+                if not moves:
+                    break
+                # Random policy for BOTH sides would make the game drag on with
+                # no progress signal; bias towards captures to end games faster.
+                captures = [m for m in moves if m.is_capture]
+                choice = rng.choice(captures if captures else moves)
+                game.make_move(choice)
+                plies += 1
+
+        assert checked > 0

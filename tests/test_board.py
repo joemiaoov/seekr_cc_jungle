@@ -92,37 +92,46 @@ class TestBoard:
         # Center position
         adj = board.get_adjacent_positions(4, 5)
         assert len(adj) == 4
-        assert Position(4, 6) in adj
-        assert Position(4, 4) in adj
-        assert Position(5, 5) in adj
-        assert Position(3, 5) in adj
+        assert (4, 6) in adj
+        assert (4, 4) in adj
+        assert (5, 5) in adj
+        assert (3, 5) in adj
 
         # Corner position
         adj = board.get_adjacent_positions(1, 1)
         assert len(adj) == 2
-        assert Position(1, 2) in adj
-        assert Position(2, 1) in adj
+        assert (1, 2) in adj
+        assert (2, 1) in adj
 
     def test_lion_jump_positions(self):
         """Test lion jump positions."""
         board = Board()
 
-        # Horizontal jumps from left edge
+        # Horizontal jumps from left edge (land on col 4, across cols 2-3)
         jumps = board.get_lion_jump_positions(1, 4)
-        assert Position(5, 4) in jumps
+        assert (4, 4) in jumps
 
         jumps = board.get_lion_jump_positions(1, 5)
-        assert Position(5, 5) in jumps
+        assert (4, 5) in jumps
 
         jumps = board.get_lion_jump_positions(1, 6)
-        assert Position(5, 6) in jumps
+        assert (4, 6) in jumps
+
+        # Horizontal jumps from the middle strip (land on col 1 or col 7)
+        jumps = board.get_lion_jump_positions(4, 4)
+        assert (1, 4) in jumps
+        assert (7, 4) in jumps
+
+        # And from the right edge
+        jumps = board.get_lion_jump_positions(7, 6)
+        assert (4, 6) in jumps
 
         # Vertical jumps
         jumps = board.get_lion_jump_positions(2, 3)
-        assert Position(2, 7) in jumps
+        assert (2, 7) in jumps
 
         jumps = board.get_lion_jump_positions(3, 3)
-        assert Position(3, 7) in jumps
+        assert (3, 7) in jumps
 
     def test_tiger_jump_positions(self):
         """Test tiger jump positions (vertical only)."""
@@ -130,20 +139,20 @@ class TestBoard:
 
         # Vertical jumps should work
         jumps = board.get_tiger_jump_positions(2, 3)
-        assert Position(2, 7) in jumps
+        assert (2, 7) in jumps
 
         jumps = board.get_tiger_jump_positions(3, 3)
-        assert Position(3, 7) in jumps
+        assert (3, 7) in jumps
 
         jumps = board.get_tiger_jump_positions(5, 3)
-        assert Position(5, 7) in jumps
+        assert (5, 7) in jumps
 
         jumps = board.get_tiger_jump_positions(6, 3)
-        assert Position(6, 7) in jumps
+        assert (6, 7) in jumps
 
         # Horizontal jumps should NOT work for tiger
         jumps = board.get_tiger_jump_positions(1, 4)
-        assert Position(5, 4) not in jumps
+        assert (5, 4) not in jumps
 
     def test_is_valid_tiger_jump(self):
         """Test tiger jump validation."""
@@ -161,8 +170,13 @@ class TestBoard:
         board = Board()
 
         # Valid horizontal jumps
-        assert board.is_valid_lion_jump(1, 4, 5, 4)
-        assert board.is_valid_lion_jump(5, 5, 1, 5)
+        assert board.is_valid_lion_jump(1, 4, 4, 4)
+        assert board.is_valid_lion_jump(7, 5, 4, 5)
+        assert board.is_valid_lion_jump(4, 6, 1, 6)
+        assert board.is_valid_lion_jump(4, 6, 7, 6)
+        # Invalid: lands on water
+        assert not board.is_valid_lion_jump(1, 4, 5, 4)
+        assert not board.is_valid_lion_jump(1, 4, 2, 4)
 
         # Valid vertical jumps
         assert board.is_valid_lion_jump(2, 3, 2, 7)
@@ -175,16 +189,16 @@ class TestBoard:
         # Vertical
         positions = board.get_positions_between(2, 3, 2, 7)
         assert len(positions) == 3
-        assert Position(2, 4) in positions
-        assert Position(2, 5) in positions
-        assert Position(2, 6) in positions
+        assert (2, 4) in positions
+        assert (2, 5) in positions
+        assert (2, 6) in positions
 
         # Horizontal
         positions = board.get_positions_between(1, 4, 5, 4)
         assert len(positions) == 3
-        assert Position(2, 4) in positions
-        assert Position(3, 4) in positions
-        assert Position(4, 4) in positions
+        assert (2, 4) in positions
+        assert (3, 4) in positions
+        assert (4, 4) in positions
 
     def test_board_string_representation(self):
         """Test board string representation."""

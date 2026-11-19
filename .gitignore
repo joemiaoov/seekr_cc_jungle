@@ -1,3 +1,9 @@
 *.pyc
-/build
+__pycache__/
+/build/
+/dist/
 *.exe
+release/*.json
+release/*.log
+jungle_config.json
+seekr_jungle.spec

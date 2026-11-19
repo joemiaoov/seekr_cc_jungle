@@ -1,12 +1,30 @@
 """
 Configuration module for Jungle game.
 Application settings and constants.
+
+Visual styling (colours, fonts, stylesheets) lives in ``src.ui.theme``; this
+module only keeps user-settable settings plus the board geometry constants
+used across the UI.
 """
 
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Optional
 import json
-import os
+import sys
+
+
+def default_config_path() -> Path:
+    """Where jungle_config.json lives.
+
+    Frozen (PyInstaller) builds keep it next to the executable; source runs
+    keep it at the repository root. It is never written into the current
+    working directory.
+    """
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent / "jungle_config.json"
+    # src/utils/config.py -> repo root is three levels up
+    return Path(__file__).resolve().parent.parent.parent / "jungle_config.json"
 
 
 @dataclass
@@ -14,105 +32,77 @@ class Config:
     """Application configuration."""
 
     # Window settings
-    window_width: int = 1100
-    window_height: int = 760
-    min_window_width: int = 700
-    min_window_height: int = 600
+    window_width: int = 1280
+    window_height: int = 800
+    min_window_width: int = 960
+    min_window_height: int = 640
 
     # Board settings
-    board_margin: int = 36
-    square_size: int = 60
-
-    # Colors — Jungle theme
-    color_board_bg: str = "#2b3a42"        # dark slate board background
-    color_land_light: str = "#e6d3a7"     # light sand
-    color_land_dark: str = "#d4b982"      # darker sand
-    color_river: str = "#4178ce"          # river blue
-    color_river_center: str = "#2a6bb8"   # deeper river center
-    color_trap: str = "#8b4513"           # saddle brown
-    color_trap_center: str = "#a0522d"    # darker trap center
-    color_den: str = "#c0392b"            # brick red den
-    color_den_center: str = "#a93226"     # deeper den
-    color_grid: str = "#1a252f"           # dark grid lines
-
-    # Piece colors — TOP = blue, BOTTOM = red (obvious contrast)
-    color_top_piece: str = "#3b82f6"        # blue (AI / Top player)
-    color_top_piece_text: str = "#ffffff"
-    color_top_icon: str = "#0f172a"     # deep dark icon against blue
-    color_bottom_piece: str = "#ef4444"     # red (Human / Bottom player)
-    color_bottom_piece_text: str = "#ffffff"
-    color_bottom_icon: str = "#0f172a"  # deep dark icon against red
-    color_piece_outline: str = "#1e293b"
-
-    # Highlight colors
-    color_selected: str = "#ffd43b"       # amber
-    color_legal_move: str = "#22c55e"     # green
-    color_last_move: str = "#f59e0b"      # amber-orange
-    color_hover: str = "#cbd5e1"          # slate
+    board_margin: int = 34
 
     # Game settings
     default_difficulty: str = "medium"
     human_first: bool = True
     board_flipped: bool = False
+    ai_vs_ai: bool = False
+    sound_enabled: bool = True
 
-    # AI settings
     ai_enabled: bool = True
-    ai_think_time: float = 1.0
 
-    def save(self, path: str):
-        """Save configuration to file."""
+    _VALID_DIFFICULTIES = ("easy", "medium", "hard")
+
+    def save(self, path: Optional[str] = None):
+        """Save configuration to file (defaults to the standard location)."""
+        target = Path(path) if path else default_config_path()
         data = {
-            "window_width": self.window_width,
-            "window_height": self.window_height,
+            "window_width": int(self.window_width),
+            "window_height": int(self.window_height),
             "default_difficulty": self.default_difficulty,
-            "human_first": self.human_first,
-            "board_flipped": self.board_flipped,
+            "human_first": bool(self.human_first),
+            "board_flipped": bool(self.board_flipped),
+            "ai_vs_ai": bool(self.ai_vs_ai),
+            "sound_enabled": bool(self.sound_enabled),
         }
-        with open(path, 'w') as f:
-            json.dump(data, f, indent=2)
+        try:
+            with open(target, 'w', encoding='utf-8') as f:
+                json.dump(data, f, indent=2)
+        except OSError:
+            pass  # Config is best-effort; never crash the game over settings.
 
     @classmethod
-    def load(cls, path: str) -> 'Config':
-        """Load configuration from file."""
+    def load(cls, path: Optional[str] = None) -> 'Config':
+        """Load configuration from file (defaults to the standard location)."""
         config = cls()
-        if os.path.exists(path):
+        source = Path(path) if path else default_config_path()
+        if source.exists():
             try:
-                with open(path, 'r') as f:
+                with open(source, 'r', encoding='utf-8') as f:
                     data = json.load(f)
                 for key, value in data.items():
                     if hasattr(config, key):
                         setattr(config, key, value)
-            except (json.JSONDecodeError, IOError):
+            except (json.JSONDecodeError, OSError):
                 pass
+        config.sound_enabled = bool(config.sound_enabled)
+        if isinstance(config.default_difficulty, str):
+            config.default_difficulty = config.default_difficulty.lower()
+        if config.default_difficulty not in cls._VALID_DIFFICULTIES:
+            config.default_difficulty = "medium"
         return config
 
 
-# UI Constants
-SQ_SIZE = 60  # Default square size
+# Board geometry constants (UI-wide)
 BOARD_COLS = 7
 BOARD_ROWS = 9
 
-# Short English animal labels shown on each piece.
-# Keyed by PieceType.name so the board widget can look them up directly.
+# Short English animal labels, kept for callers that want a short tag.
 ANIMAL_LABELS = {
     'RAT': 'RAT',
     'CAT': 'CAT',
     'DOG': 'DOG',
     'WOLF': 'WOLF',
-    'LEOPARD': 'LEO',
-    'TIGER': 'TIG',
-    'LION': 'LIO',
-    'ELEPHANT': 'ELE',
-}
-
-# Piece image mapping (animal type to filename)
-PIECE_IMAGES = {
-    'rat': 'rat.svg',
-    'cat': 'cat.svg',
-    'dog': 'dog.svg',
-    'wolf': 'wolf.svg',
-    'leopard': 'leopard.svg',
-    'tiger': 'tiger.svg',
-    'lion': 'lion.svg',
-    'elephant': 'elephant.svg',
+    'LEOPARD': 'LEOPARD',
+    'TIGER': 'TIGER',
+    'LION': 'LION',
+    'ELEPHANT': 'ELEPHANT',
 }

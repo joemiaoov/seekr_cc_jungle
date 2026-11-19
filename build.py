@@ -3,7 +3,6 @@ Build script for Jungle (Dou Shou Qi) board game.
 Creates a standalone Windows executable using PyInstaller.
 """
 
-import os
 import sys
 import shutil
 import subprocess
@@ -29,16 +28,27 @@ def clean_build_artifacts():
         shutil.rmtree(BUILD_DIR)
         print(f"  Removed {BUILD_DIR}")
 
-    spec_file = PROJECT_DIR / "jungle.spec"
+    spec_file = PROJECT_DIR / "seekr_jungle.spec"
     if spec_file.exists():
         spec_file.unlink()
         print(f"  Removed {spec_file}")
 
 
+RELEASE_README_BACKUP = PROJECT_DIR / "build" / "release_README.md"
+
+
 def ensure_release_dir():
-    """Ensure release directory exists and is clean."""
+    """Ensure release directory exists and is clean.
+
+    The release-specific README.md is tracked in git; snapshot it before the
+    wipe so it can be restored afterwards.
+    """
+    readme = RELEASE_DIR / "README.md"
+    if readme.exists():
+        BUILD_DIR.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(readme, RELEASE_README_BACKUP)
+
     if RELEASE_DIR.exists():
-        # Clean contents but keep directory
         for item in RELEASE_DIR.iterdir():
             if item.is_file():
                 item.unlink()
@@ -52,12 +62,15 @@ def ensure_release_dir():
 
 def copy_additional_files():
     """Copy additional files to release directory."""
-    # Copy README
-    readme_src = PROJECT_DIR / "README.md"
+    # Ship a self-contained end-user README (release-specific variant),
+    # falling back to the repo README if it is missing.
     readme_dst = RELEASE_DIR / "README.md"
-    if readme_src.exists():
-        shutil.copy2(readme_src, readme_dst)
-        print(f"  Copied README.md to release")
+    if RELEASE_README_BACKUP.exists():
+        shutil.copy2(RELEASE_README_BACKUP, readme_dst)
+        print("  Restored release/README.md")
+    elif (PROJECT_DIR / "README.md").exists():
+        shutil.copy2(PROJECT_DIR / "README.md", readme_dst)
+        print("  Copied README.md to release")
 
     # Copy prompt.md
     prompt_src = PROJECT_DIR / "prompt.md"
@@ -71,27 +84,14 @@ def build_executable():
     """Build the executable using PyInstaller."""
     print("Building executable with PyInstaller...")
 
-    # PyInstaller command
+    # PyInstaller command. The package root (repo root) goes on pathex so
+    # absolute `src.*` imports resolve; no source files are shipped as data.
     cmd = [
         sys.executable, "-m", "PyInstaller",
         "--name", "seekr_jungle",
-        "--onefile",  # Bundle everything into a single EXE (onedir crashes
-                     # with COM/RPC_E_CHANGE_MODE on Python 3.13 + PyQt6.11)
+        "--onefile",  # Single-file exe (onedir crashes with COM/RPC_E_CHANGE_MODE)
         "--windowed",  # No console window
-        "--icon=NONE",  # No icon (can add later)
-        "--add-data", f"{SRC_DIR}{os.pathsep}.",  # Add entire src folder as root
-        "--hidden-import", "PyQt6",
-        "--hidden-import", "ui.main_window",
-        "--hidden-import", "ui.board_widget",
-        "--hidden-import", "ui.game_panel",
-        "--hidden-import", "game.game_state",
-        "--hidden-import", "game.piece",
-        "--hidden-import", "game.board",
-        "--hidden-import", "game.move",
-        "--hidden-import", "game.rules",
-        "--hidden-import", "ai.engine",
-        "--hidden-import", "ai.evaluation",
-        "--hidden-import", "utils.config",
+        "--paths", str(PROJECT_DIR),  # Repo root on sys.path for src.* imports
         "--clean",  # Clean build
         "--noconfirm",  # Overwrite without asking
         "--distpath", str(RELEASE_DIR),  # Output to release folder

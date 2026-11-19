@@ -8,29 +8,16 @@ A Windows desktop Jungle board game application with a built-in AI opponent.
 
 ### Launch the Application
 
-1. Navigate to the `release` folder
-2. Open the `seekr_jungle` subfolder
-3. Double-click `seekr_jungle.exe`
+1. Open the `release` folder (or the folder this README is in)
+2. Double-click `seekr_jungle.exe`
 
-Or run from command line:
-```bash
-cd release\seekr_jungle
+Or from a command line:
+
+```bat
 seekr_jungle.exe
 ```
 
-### Development Mode
-
-To run from source:
-```bash
-# Install dependencies
-pip install -r requirements.txt
-
-# Run the application
-python src/main.py
-
-# Run tests
-pytest tests/ -v
-```
+No installation is required; the executable is self-contained.
 
 ## Game Rules
 
@@ -52,29 +39,33 @@ pytest tests/ -v
 
 ### Movement
 - All pieces move 1 square orthogonally (up, down, left, right)
-- **Lion** can jump across rivers both horizontally (4 columns) and vertically (3 rows)
-- **Tiger** can jump across rivers vertically only (3 rows)
+- **Lion** jumps across a river horizontally or vertically; it lands on the first square past the river
+- **Tiger** jumps across a river vertically only, same landing rule
+- Any rat on a river square blocks the jump
 - Only the **Rat** can enter water/river squares
 
 ### Capture Rules
 - Higher rank captures lower rank
-- Same rank: both pieces are removed (mutual capture)
-- **Special**: Rat (rank 1) can capture Elephant (rank 8)
-- Rat in water cannot be captured by land pieces (except by another rat)
-- Rat in water cannot capture Elephant
+- Equal rank: the attacker wins (no mutual destruction)
+- **Special**: Rat (rank 1) can capture Elephant (rank 8) from land
+- Rat in water cannot be captured by land pieces — only by another rat in the water
+- Rat in water cannot capture the Elephant
+- A piece standing on one of the opponent's traps loses all rank (effective rank 0) — anything may capture it
 
 ### Board Features
 - **River (~)**: Water squares, only Rat can enter
-- **Trap (X)**: Surround each den
+- **Trap (X)**: A piece standing on one of the **opponent's** traps loses all rank and can be captured by anything. Your own traps do not affect your pieces.
 - **Den (@)**: Your goal is to reach the enemy den
 - Cannot enter your own den
+- If you have no legal moves, you lose
+- A position repeated three times is a draw, and a game reaching 200 half-moves is a draw
 
 ## Controls
 
 ### Gameplay
 - **Left-click** on your piece (bottom player) to select
-- **Green dots** show legal move destinations
-- **Click a green dot** to move
+- **Gold dots** show legal move destinations
+- **Click a gold dot** to move
 - **Right-click** to deselect a piece
 
 ### Menu Options
@@ -86,29 +77,58 @@ pytest tests/ -v
 ### Game Panel
 - **Difficulty**: Easy, Medium, Hard (affects AI search depth)
 - **First Move**: Choose whether Human or AI moves first
-- **Flip Board**: Toggle board orientation (visual only)
+- **AI vs AI**: Let the computer play both sides
+- **Flip Board**: Toggle board orientation (visual only — game state is unchanged)
 - **New Game**: Start a new game with current settings
 
 ## AI Difficulty
 
-| Level | Search Depth | Response Time |
-|-------|--------------|---------------|
-| Easy | 2 | < 0.5 seconds |
-| Medium | 4 | < 1 second |
-| Hard | 6 | < 2 seconds |
+| Level | Search Depth | Time Limit |
+|-------|--------------|------------|
+| Easy | 2 | 0.6 s |
+| Medium | 4 | 1.0 s |
+| Hard | 7 | 3.0 s |
+
+The engine uses iterative deepening with aspiration windows, alpha-beta pruning
+with a transposition table, move ordering (MVV-LVA + SEE + killer moves +
+history heuristic), quiescence search, late-move reductions, null-move pruning
+and a den-threat extension (the search deepens when a capture of the enemy den
+is one move away). Hard searches to depth 7 within a 3-second budget.
+
+## UI
+
+The interface uses a **Lacquer & Jade** dark theme: deep charcoal-jade panels,
+warm cream text, gold trim, a rubbed-jade board, cinnabar (AI, top) and
+jade-green (human, bottom) pieces with radial gradients and drop shadows.
+
+- **Animated moves** — pieces glide to their destination (~200 ms cubic ease-out),
+  including AI moves
+- **Sound effects** — move, capture and game-over cues, synthesized at
+  runtime (no asset files); toggle with the **Sound** button, persisted in config
+- **Toolbar** — quick access to New Game, Flip, Rules and About
+- **Side panel cards** — turn indicator with side disc, captured-piece trays for
+  both sides with a material balance readout, difficulty pills, first-move
+  selector, AI-vs-AI / flip / sound toggles and a running move count
+- **Move history** — numbered list, one row per half-move, rebuilt by replaying
+  the game; captures are marked with ×
+- **Responsive, DPI-aware layout** — high-DPI scaling is passed through from the OS
 
 ## Features
 
-- ✅ Complete Jungle (Dou Shou Qi) rules implementation
-- ✅ AI opponent with configurable difficulty
+- ✅ Complete Jungle (Dou Shou Qi) rules (standard rules set)
+- ✅ AI opponent with configurable difficulty (alpha-beta + iterative deepening + aspiration windows)
+- ✅ AI vs AI mode
+- ✅ Lacquer & Jade dark UI with animated moves and sound effects
+- ✅ Captured-pieces trays with live material balance
+- ✅ Move history list
 - ✅ Visual board with terrain (river, trap, den)
-- ✅ Animal graphics for each piece
-- ✅ Legal move indicators
-- ✅ Board flip option (visual rotation)
-- ✅ Choose who moves first
-- ✅ Move history and game status
-- ✅ Win/loss detection
+- ✅ Pieces rendered with gradients and drop shadows
+- ✅ Legal move indicators (last-move highlight, selection ring, capture ring)
+- ✅ Board flip option (visual rotation; game state is untouched)
+- ✅ Choose who moves first (Human first or AI first)
+- ✅ Win/loss/draw detection (den capture, elimination, no legal moves, threefold repetition, 200-ply cap)
 - ✅ DPI-aware scaling for different screen resolutions
+- ✅ AI runs on a background thread — the UI stays responsive while it thinks
 
 ## System Requirements
 
@@ -116,83 +136,16 @@ pytest tests/ -v
 - No additional software required (standalone executable)
 - Minimum screen resolution: 800x600
 
-## Build from Source
+## Notes
 
-### Prerequisites
-- Python 3.11 or later
-- pip package manager
-
-### Installation
-
-```bash
-# Clone or navigate to the project directory
-cd c:\GitHub\seekr_cc_jungle
-
-# Create virtual environment (optional)
-python -m venv venv
-venv\Scripts\activate
-
-# Install dependencies
-pip install -r requirements.txt
-```
-
-### Running Tests
-
-```bash
-# Run all tests
-pytest tests/ -v
-
-# Run with coverage
-pytest tests/ --cov=src --cov-report=html
-```
-
-### Building the Executable
-
-```bash
-# Build the release package
-python build.py
-
-# Output will be in the 'release' folder
-```
-
-## Project Structure
-
-```
-seekr_cc_jungle/
-├── src/
-│   ├── main.py              # Application entry point
-│   ├── game/
-│   │   ├── piece.py         # Piece types and rules
-│   │   ├── board.py         # Board layout and terrain
-│   │   ├── move.py          # Move representation
-│   │   ├── rules.py         # Game rules engine
-│   │   └── game_state.py    # Game state management
-│   ├── ai/
-│   │   ├── engine.py        # AI engine (minimax)
-│   │   └── evaluation.py    # Position evaluation
-│   ├── ui/
-│   │   ├── main_window.py   # Main application window
-│   │   ├── board_widget.py  # Board rendering
-│   │   └── game_panel.py    # Control panel
-│   └── utils/
-│       └── config.py        # Configuration
-├── tests/
-│   ├── test_piece.py
-│   ├── test_board.py
-│   ├── test_rules.py
-│   ├── test_ai.py
-│   └── test_game_state.py
-├── release/                  # Built executable
-├── requirements.txt
-├── build.py
-├── prompt.md
-└── README.md
-```
+- The game stores its settings in `jungle_config.json` next to `seekr_jungle.exe`.
+- The executable needs no installer and no internet connection.
+- If Windows SmartScreen prompts on first launch, choose "More info" and then "Run anyway".
 
 ## Credits
 
-- **Model**: seekr-laguna-s-2.1 (Claude Code)
-- **Code Agent**: Claude Code (Anthropic)
+- **Model**: seekr-inkling-2-small
+- **Code Agent**: Claude Code
 - **Framework**: PyQt6
 - **Game**: Jungle (Dou Shou Qi) - Traditional Chinese board game
 

@@ -1,67 +1,65 @@
 """
-Seekr Jungle (Dou Shou Qi) - Main Entry Point
+Seekr Jungle (Dou Shou Qi) — main entry point.
 
-A Windows desktop Jungle board game with AI opponent.
-Built with Python and PyQt6.
+Run from the repository root:
+
+    python -m src.main            # normal launch
+    python -m src.main --smoke    # construct the window, then quit (headless check)
+
+`python src/main.py` also works: the repo root is added to sys.path when the
+file is executed directly (PyInstaller freezes it the same way).
 """
 
-import sys
 import os
+import sys
 
-# Handle PyInstaller bundled environment
 if getattr(sys, 'frozen', False):
-    # Running as compiled executable
-    application_path = os.path.dirname(sys.executable)
-    internal_path = os.path.join(application_path, '_internal')
-
-    # Add _internal folder to sys.path so imports work
-    if os.path.exists(internal_path):
-        sys.path.insert(0, internal_path)
-        # Also add it to PYTHONPATH for PyQt6
-        os.environ['PYTHONPATH'] = internal_path
-else:
-    # Running as script
-    application_path = os.path.dirname(os.path.abspath(__file__))
-    sys.path.insert(0, application_path)
+    # PyInstaller bundle: modules live in the extraction dir (_MEIPASS).
+    base = getattr(sys, '_MEIPASS', os.path.dirname(sys.executable))
+    if base not in sys.path:
+        sys.path.insert(0, base)
+elif __package__ in (None, ""):
+    # Executed as `python src/main.py` — put the repo root on sys.path so
+    # absolute `src.*` imports resolve.
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from PyQt6.QtWidgets import QApplication
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtGui import QFont
 
-# Import after path is set up
-from ui.main_window import MainWindow
-from utils.config import Config
 
+def main() -> int:
+    if any(a in ("-h", "--help") for a in sys.argv[1:]):
+        print("Usage: python -m src.main [--smoke]")
+        print("  (no args)  launch the game")
+        print("  --smoke    construct the window, wait ~1.5s, exit (headless checks)")
+        return 0
 
-def main():
-    """Main entry point for the application."""
-    # Enable high DPI scaling
+    smoke = "--smoke" in sys.argv
+
+    # High-DPI scaling: pass through the OS scale factor.
     QApplication.setHighDpiScaleFactorRoundingPolicy(
         Qt.HighDpiScaleFactorRoundingPolicy.PassThrough
     )
 
-    # Create application
     app = QApplication(sys.argv)
     app.setApplicationName("Jungle (Dou Shou Qi)")
     app.setOrganizationName("Seekr")
-
-    # Set default font
-    font = QFont("Segoe UI", 10)
-    app.setFont(font)
-
-    # Load config
-    config = Config.load("jungle_config.json")
-
-    # Apply config
+    app.setApplicationVersion("1.0.0")
     app.setStyle("Fusion")
+    app.setFont(QFont("Segoe UI", 10))
 
-    # Create and show main window
+    # Import here so sys.path is set up first and --smoke stays cheap to test.
+    from src.ui.main_window import MainWindow
+
     window = MainWindow()
     window.show()
 
-    # Run event loop
-    sys.exit(app.exec())
+    if smoke:
+        QTimer.singleShot(1500, app.quit)
+
+    return app.exec()
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

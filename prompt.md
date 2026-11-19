@@ -22,6 +22,8 @@ Requirements:
 - The final application must complete full Jungle games correctly.
 - AI-vs-AI mode is desirable if practical.
 - Support choosing who moves first before a game starts, including human first or AI first.
+- The whole UI must be beautiful.
+- The game engine must play as strongly as possible.
 
 Rule clarification for river jumping:
 - Implement the lion and tiger river-jump behavior using this explicit interpretation.

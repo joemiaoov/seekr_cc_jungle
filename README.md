@@ -1,34 +1,71 @@
 # Seekr Jungle (Dou Shou Qi)
 
-A Windows desktop Jungle board game application with a built-in AI opponent.
-
-![Jungle Board Game](https://upload.wikimedia.org/wikipedia/commons/thumb/6/6f/Jungle_board.svg/320px-Jungle_board.svg.png)
+Jungle — the classic Chinese animal board game — playable in any modern browser
+against a strong built-in AI. The game engine is written in Rust and compiled
+to WebAssembly; the interface is plain HTML/CSS/JavaScript with no frameworks
+and no runtime dependencies. The whole app is a fully static site: it runs from
+`file://`, from any static web server, and is ready to deploy to Cloudflare
+Pages (or any static host) as-is.
 
 ## Quick Start
 
-### Launch the Application
+### Play it now (no build needed)
 
-1. Open the `release` folder
-2. Double-click `seekr_jungle.exe`
+- Open `release/jungle-standalone.html` directly in a browser, **or**
+- Serve the `release/` folder and open `index.html`:
 
-Or run from a command line:
+  ```bash
+  npm run serve          # http://localhost:8080/
+  ```
+
+  (any static file server pointed at `release/` works)
+
+### Build from source
+
+Prerequisites:
+
+- [Rust](https://rustup.rs/) with the `wasm32-unknown-unknown` target:
+  ```bash
+  rustup target add wasm32-unknown-unknown
+  ```
+- `wasm-bindgen-cli` matching the `wasm-bindgen` version in
+  `web/engine/Cargo.toml`:
+  ```bash
+  cargo install wasm-bindgen-cli
+  ```
+- Node.js 18+ (only for the build/serve/test scripts — the game itself has no
+  JavaScript dependencies)
+
+Build:
+
 ```bash
-release\seekr_jungle.exe
+npm run build
 ```
 
-### Development Mode
+This compiles the engine to `web/pkg/`, assembles `release/` (static site +
+`jungle-standalone.html`), and checks that the artifacts are self-contained.
 
-To run from source (Python 3.11+):
+Run the tests:
+
 ```bash
-# Install dependencies
-pip install -r requirements.txt
-
-# Run the application
-python -m src.main
-
-# Run tests
-pytest tests/ -v
+npm test                 # cargo test on the engine
+cargo test --manifest-path web/engine/Cargo.toml --release
+node tools/smoke.mjs     # headless-Chrome smoke test of the built release
 ```
+
+## Deploying to Cloudflare Pages
+
+`release/` is the deploy root. Upload it as-is:
+
+- **Direct upload**: Cloudflare Pages → Create project → Upload assets → drag
+  the `release/` folder in. No build command, no output directory settings.
+- **Git integration**: set the build command to `npm run build` and the output
+  directory to `release`, and make sure the Rust toolchain with the
+  `wasm32-unknown-unknown` target and `wasm-bindgen-cli` are available in the
+  build image.
+
+Everything in `release/` is static and self-contained — no server-side code,
+no CDN dependencies, and no network access is required once the page loads.
 
 ## Game Rules
 
@@ -50,8 +87,10 @@ pytest tests/ -v
 
 ### Movement
 - All pieces move 1 square orthogonally (up, down, left, right)
-- **Lion** jumps across a river horizontally or vertically; it lands on the first square past the river
-- **Tiger** jumps across a river vertically only, same landing rule
+- **Lion** jumps across a river in either straight line — the 4-row gap or the
+  3-column pond gap — and lands on the first square past the river
+- **Tiger** jumps only the 3-column pond gap (cols 1–4 or 7–4), never the 4-row
+  gap; same landing rule
 - Any rat on a river square blocks the jump
 - Only the **Rat** can enter water/river squares
 
@@ -61,15 +100,18 @@ pytest tests/ -v
 - **Special**: Rat (rank 1) can capture Elephant (rank 8) from land
 - Rat in water cannot be captured by land pieces — only by another rat in the water
 - Rat in water cannot capture the Elephant
-- A piece standing on one of the opponent's traps loses all rank (effective rank 0) — anything may capture it
+- A piece standing on one of the opponent's traps loses all rank (effective
+  rank 0) — anything may capture it
 
 ### Board Features
 - **River (~)**: Water squares, only Rat can enter
-- **Trap (X)**: A piece standing on one of the **opponent's** traps loses all rank and can be captured by anything. Your own traps do not affect your pieces.
+- **Trap (X)**: A piece standing on one of the **opponent's** traps loses all
+  rank and can be captured by anything. Your own traps do not affect your pieces.
 - **Den (@)**: Your goal is to reach the enemy den
 - Cannot enter your own den
 - If you have no legal moves, you lose
-- A position repeated three times is a draw, and a game reaching 200 half-moves is a draw
+- A position repeated three times is a draw, and a game reaching 200 half-moves
+  is a draw
 
 ## Controls
 
@@ -78,166 +120,81 @@ pytest tests/ -v
 - **Gold dots** show legal move destinations
 - **Click a gold dot** to move
 - **Right-click** to deselect a piece
+- **Ctrl+N** — new game; **Ctrl+F** — flip board
 
-### Menu Options
-- **Game > New Game** (Ctrl+N): Start a new game
-- **View > Flip Board** (Ctrl+F): Rotate the board view
-- **Help > Rules**: View game rules
-- **Help > About**: Application information
+### Toolbar
+- **New Game**: start a new game
+- **Flip Board**: rotate the board view (visual only — game state is untouched)
+- **Rules**: in-game rules summary
+- **About**: app information
 
-### Game Panel
-- **Difficulty**: Easy, Medium, Hard (affects AI search depth)
-- **First Move**: Choose whether Human or AI moves first
-- **AI vs AI**: Let the computer play both sides
-- **Flip Board**: Toggle board orientation (visual only — game state is unchanged)
-- **New Game**: Start a new game with current settings
+### Side Panel
+- **Difficulty**: Easy (depth 2 / 0.6 s), Medium (depth 4 / 1.0 s),
+  Hard (depth 7 / 3.0 s)- **First move**: choose whether You or the AI moves first
+- **AI vs AI**: let the computer play both sides
+- **Flip / Sound**: toggle board orientation and sound effects
+- Captured-piece trays with a live material balance and a numbered move list
 
-## AI Difficulty
+## AI
 
-| Level | Search Depth | Time Limit |
-|-------|--------------|------------|
-| Easy | 2 | 0.6 s |
-| Medium | 4 | 1.0 s |
-| Hard | 7 | 3.0 s |
-
-The engine uses iterative deepening with aspiration windows, alpha-beta pruning
-with a transposition table, move ordering (MVV-LVA + SEE + killer moves +
-history heuristic), quiescence search, late-move reductions, null-move pruning
-and a den-threat extension (the search deepens when a capture of the enemy den
-is one move away). Hard searches to depth 7 within a 3-second budget.
-
-## UI
-
-The interface uses a **Lacquer & Jade** dark theme: deep charcoal-jade panels,
-warm cream text, gold trim, a rubbed-jade board, cinnabar (AI, top) and
-jade-green (human, bottom) pieces with radial gradients and drop shadows.
-
-- **Animated moves** — pieces glide to their destination (~200 ms cubic ease-out),
-  including AI moves
-- **Sound effects** — move, capture and game-over cues, synthesized at
-  runtime (no asset files); toggle with the **Sound** button, persisted in config
-- **Toolbar** — quick access to New Game, Flip, Rules and About
-- **Side panel cards** — turn indicator with side disc, captured-piece trays for
-  both sides with a material balance readout, difficulty pills, first-move
-  selector, AI-vs-AI / flip / sound toggles and a running move count
-- **Move history** — numbered list, one row per half-move, rebuilt by replaying
-  the game; captures are marked with ×
-- **Responsive, DPI-aware layout** — high-DPI scaling is passed through from the OS
+The engine is written in Rust and compiled to WebAssembly. It uses iterative
+deepening with aspiration windows, alpha-beta pruning with a transposition
+table, move ordering (MVV-LVA + SEE + killer moves + history heuristic),
+quiescence search, late-move reductions, null-move pruning and a den-threat
+extension (the search deepens when a capture of the enemy den is one move
+away). It runs in a Web Worker (with a main-thread fallback) so the UI stays
+responsive while it thinks. Difficulty sets both the search depth and the
+time budget (0.6 / 1.0 / 3.0 s).
 
 ## Features
 
-- ✅ Complete Jungle (Dou Shou Qi) rules (standard rules set)
-- ✅ AI opponent with configurable difficulty (alpha-beta + iterative deepening + aspiration windows)
-- ✅ AI vs AI mode
-- ✅ Lacquer & Jade dark UI with animated moves and sound effects
-- ✅ Captured-pieces trays with live material balance
-- ✅ Move history list
-- ✅ Visual board with terrain (river, trap, den)
-- ✅ Pieces rendered with gradients and drop shadows
-- ✅ Legal move indicators (last-move highlight, selection ring, capture ring)
-- ✅ Board flip option (visual rotation; game state is untouched)
-- ✅ Choose who moves first (Human first or AI first)
-- ✅ Win/loss/draw detection (den capture, elimination, no legal moves, threefold repetition, 200-ply cap)
-- ✅ DPI-aware scaling for different screen resolutions
-- ✅ AI runs on a background thread — the UI stays responsive while it thinks
-
-## System Requirements
-
-- Windows 10 or later
-- No additional software required (standalone executable)
-- Minimum screen resolution: 800x600
-
-## Build from Source
-
-### Prerequisites
-- Python 3.11 or later
-- pip package manager
-
-### Installation
-
-```bash
-# Clone or navigate to the project directory
-cd c:\GitHub\seekr_cc_jungle
-
-# Create virtual environment (optional)
-python -m venv venv
-venv\Scripts\activate
-
-# Install dependencies
-pip install -r requirements.txt
-```
-
-### Running Tests
-
-```bash
-# Run all tests
-pytest tests/ -v
-
-# Run with coverage
-pytest tests/ --cov=src --cov-report=html
-```
-
-### Configuration
-
-Settings (window size, difficulty, first move, board orientation, AI vs AI)
-are stored in `jungle_config.json`. In a packaged build the file sits next to
-`seekr_jungle.exe`; from source it is written to the repository root.
-
-### Building the Executable
-
-```bash
-# Build the release package
-python build.py
-
-# Output will be in the 'release' folder
-```
+- Complete Jungle (Dou Shou Qi) rules (standard rules set)
+- AI opponent with configurable difficulty
+- AI vs AI mode
+- Runs entirely offline — no CDN scripts, no remote fonts or images; all
+  assets (including the wasm binary) are local or inlined
+- Fully static: works from `file://` (see `release/jungle-standalone.html`),
+  from any static server, and from Cloudflare Pages
+- Lacquer & Jade dark UI with animated moves and synthesized sound effects
+- Captured-piece trays with live material balance, numbered move list
+- Board flip (view only), first-move selection, persistent settings
+  (localStorage)
+- Win/loss/draw detection (den capture, elimination, no legal moves,
+  threefold repetition, 200-ply cap)
+- Responsive layout for laptops, tablets and phones
 
 ## Project Structure
 
 ```
 seekr_cc_jungle/
-├── src/
-│   ├── main.py              # Application entry point
-│   ├── game/
-│   │   ├── piece.py         # Piece types and rules
-│   │   ├── board.py         # Board layout and terrain
-│   │   ├── move.py          # Move representation
-│   │   ├── rules.py         # Game rules engine
-│   │   └── game_state.py    # Game state management
-│   ├── ai/
-│   │   ├── engine.py        # AI engine (minimax + alpha-beta + IDDFS)
-│   │   ├── evaluation.py    # Position evaluation
-│   │   └── worker.py        # Background AI search thread
-│   ├── ui/
-│   │   ├── main_window.py   # Main window (toolbar, layout, AI wiring)
-│   │   ├── board_widget.py  # Board rendering and animation
-│   │   ├── game_panel.py    # Side panel (turn, controls, move list)
-│   │   ├── pieces.py        # Piece rendering (gradients, shadows)
-│   │   ├── sounds.py        # Synthesized sound effects
-│   │   └── theme.py         # Lacquer & Jade palette and stylesheets
-│   └── utils/
-│       └── config.py        # Configuration
-├── tests/
-│   ├── test_piece.py
-│   ├── test_board.py
-│   ├── test_rules.py
-│   ├── test_standard_rules.py
-│   ├── test_ai.py
-│   ├── test_config.py
-│   └── test_game_state.py
-├── release/                  # Built executable
-├── requirements.txt
-├── build.py
-├── prompt.md
-└── README.md
+├── web/                    # the application
+│   ├── index.html          # page shell (toolbar, board canvas, side panel)
+│   ├── styles.css          # Lacquer & Jade theme
+│   ├── js/
+│   │   ├── main.js         # entry: worker wiring, UI state, rendering hooks
+│   │   ├── board.js        # canvas board renderer + input
+│   │   ├── worker.js       # module worker hosting the WASM engine
+│   │   ├── audio.js        # synthesized sound effects (Web Audio)
+│   │   └── storage.js      # localStorage persistence
+│   └── engine/             # Rust → WebAssembly engine
+│       ├── src/            # rules, board, search, evaluation
+│       └── tests/          # integration tests
+├── release/                # build output — the deployable static site
+│   ├── index.html, styles.css, js/, pkg/
+│   └── jungle-standalone.html   # single-file build (file:// friendly)
+├── tools/
+│   ├── build.mjs           # cargo → wasm-bindgen → release/ assembly
+│   ├── serve.mjs           # static dev server for release/
+│   └── smoke.mjs           # headless-Chrome smoke test (http + file://)
+├── prompt.md               # the original product brief
+└── ARCHITECTURE.md         # design notes
 ```
 
 ## Credits
 
 - **Model**: seekr-inkling-2-small
 - **Code Agent**: Claude Code
-- **Framework**: PyQt6
-- **Game**: Jungle (Dou Shou Qi) - Traditional Chinese board game
+- **Game**: Jungle (Dou Shou Qi) — traditional Chinese board game
 
 ## References
 
@@ -246,4 +203,4 @@ seekr_cc_jungle/
 
 ## License
 
-© 2024 Seekr. All rights reserved.
+© Seekr. All rights reserved.

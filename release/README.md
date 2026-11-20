@@ -1,23 +1,28 @@
 # Seekr Jungle (Dou Shou Qi)
 
-A Windows desktop Jungle board game application with a built-in AI opponent.
-
-![Jungle Board Game](https://upload.wikimedia.org/wikipedia/commons/thumb/6/6f/Jungle_board.svg/320px-Jungle_board.svg.png)
+A Jungle board game that runs entirely in the browser — no installation, no
+server, no network access needed once the page is loaded. The AI engine is
+compiled from Rust to WebAssembly.
 
 ## Quick Start
 
-### Launch the Application
+### Open the game directly
 
-1. Open the `release` folder (or the folder this README is in)
-2. Double-click `seekr_jungle.exe`
+Double-click **`jungle-standalone.html`** — it is a single self-contained
+file (HTML + CSS + JavaScript + WebAssembly inlined) and works from
+`file://` in Chrome, Edge, Firefox and Safari.
 
-Or from a command line:
+### Or serve this folder
 
-```bat
-seekr_jungle.exe
+Any static file server works. For example:
+
+```bash
+npx serve .
+# or
+python -m http.server 8080
 ```
 
-No installation is required; the executable is self-contained.
+Then open <http://localhost:8080/>. No build step is required.
 
 ## Game Rules
 
@@ -39,8 +44,10 @@ No installation is required; the executable is self-contained.
 
 ### Movement
 - All pieces move 1 square orthogonally (up, down, left, right)
-- **Lion** jumps across a river horizontally or vertically; it lands on the first square past the river
-- **Tiger** jumps across a river vertically only, same landing rule
+- **Lion** jumps across a river in either straight line — the 4-row gap or the
+  3-column pond gap — and lands on the first square past the river
+- **Tiger** jumps only the 3-column pond gap (cols 1–4 or 7–4), never the 4-row
+  gap; same landing rule
 - Any rat on a river square blocks the jump
 - Only the **Rat** can enter water/river squares
 
@@ -50,15 +57,18 @@ No installation is required; the executable is self-contained.
 - **Special**: Rat (rank 1) can capture Elephant (rank 8) from land
 - Rat in water cannot be captured by land pieces — only by another rat in the water
 - Rat in water cannot capture the Elephant
-- A piece standing on one of the opponent's traps loses all rank (effective rank 0) — anything may capture it
+- A piece standing on one of the opponent's traps loses all rank (effective
+  rank 0) — anything may capture it
 
 ### Board Features
 - **River (~)**: Water squares, only Rat can enter
-- **Trap (X)**: A piece standing on one of the **opponent's** traps loses all rank and can be captured by anything. Your own traps do not affect your pieces.
+- **Trap (X)**: A piece standing on one of the **opponent's** traps loses all
+  rank and can be captured by anything. Your own traps do not affect your pieces.
 - **Den (@)**: Your goal is to reach the enemy den
 - Cannot enter your own den
 - If you have no legal moves, you lose
-- A position repeated three times is a draw, and a game reaching 200 half-moves is a draw
+- A position repeated three times is a draw, and a game reaching 200 half-moves
+  is a draw
 
 ## Controls
 
@@ -67,87 +77,43 @@ No installation is required; the executable is self-contained.
 - **Gold dots** show legal move destinations
 - **Click a gold dot** to move
 - **Right-click** to deselect a piece
+- **Ctrl+N** — new game; **Ctrl+F** — flip board
 
-### Menu Options
-- **Game > New Game** (Ctrl+N): Start a new game
-- **View > Flip Board** (Ctrl+F): Rotate the board view
-- **Help > Rules**: View game rules
-- **Help > About**: Application information
+### Toolbar
+- **New Game**: start a new game
+- **Flip Board**: rotate the board view (visual only — game state is untouched)
+- **Rules**: in-game rules summary
+- **About**: app information
 
-### Game Panel
-- **Difficulty**: Easy, Medium, Hard (affects AI search depth)
-- **First Move**: Choose whether Human or AI moves first
-- **AI vs AI**: Let the computer play both sides
-- **Flip Board**: Toggle board orientation (visual only — game state is unchanged)
-- **New Game**: Start a new game with current settings
-
-## AI Difficulty
-
-| Level | Search Depth | Time Limit |
-|-------|--------------|------------|
-| Easy | 2 | 0.6 s |
-| Medium | 4 | 1.0 s |
-| Hard | 7 | 3.0 s |
-
-The engine uses iterative deepening with aspiration windows, alpha-beta pruning
-with a transposition table, move ordering (MVV-LVA + SEE + killer moves +
-history heuristic), quiescence search, late-move reductions, null-move pruning
-and a den-threat extension (the search deepens when a capture of the enemy den
-is one move away). Hard searches to depth 7 within a 3-second budget.
-
-## UI
-
-The interface uses a **Lacquer & Jade** dark theme: deep charcoal-jade panels,
-warm cream text, gold trim, a rubbed-jade board, cinnabar (AI, top) and
-jade-green (human, bottom) pieces with radial gradients and drop shadows.
-
-- **Animated moves** — pieces glide to their destination (~200 ms cubic ease-out),
-  including AI moves
-- **Sound effects** — move, capture and game-over cues, synthesized at
-  runtime (no asset files); toggle with the **Sound** button, persisted in config
-- **Toolbar** — quick access to New Game, Flip, Rules and About
-- **Side panel cards** — turn indicator with side disc, captured-piece trays for
-  both sides with a material balance readout, difficulty pills, first-move
-  selector, AI-vs-AI / flip / sound toggles and a running move count
-- **Move history** — numbered list, one row per half-move, rebuilt by replaying
-  the game; captures are marked with ×
-- **Responsive, DPI-aware layout** — high-DPI scaling is passed through from the OS
-
-## Features
-
-- ✅ Complete Jungle (Dou Shou Qi) rules (standard rules set)
-- ✅ AI opponent with configurable difficulty (alpha-beta + iterative deepening + aspiration windows)
-- ✅ AI vs AI mode
-- ✅ Lacquer & Jade dark UI with animated moves and sound effects
-- ✅ Captured-pieces trays with live material balance
-- ✅ Move history list
-- ✅ Visual board with terrain (river, trap, den)
-- ✅ Pieces rendered with gradients and drop shadows
-- ✅ Legal move indicators (last-move highlight, selection ring, capture ring)
-- ✅ Board flip option (visual rotation; game state is untouched)
-- ✅ Choose who moves first (Human first or AI first)
-- ✅ Win/loss/draw detection (den capture, elimination, no legal moves, threefold repetition, 200-ply cap)
-- ✅ DPI-aware scaling for different screen resolutions
-- ✅ AI runs on a background thread — the UI stays responsive while it thinks
-
-## System Requirements
-
-- Windows 10 or later
-- No additional software required (standalone executable)
-- Minimum screen resolution: 800x600
+### Side Panel
+- **Difficulty**: Easy (depth 2 / 0.6 s), Medium (depth 4 / 1.0 s),
+  Hard (depth 7 / 3.0 s)
+- **First move**: choose whether You or the AI moves first
+- **AI vs AI**: let the computer play both sides
+- **Flip / Sound**: toggle board orientation and sound effects
+- Captured-piece trays with a live material balance and a numbered move list
 
 ## Notes
 
-- The game stores its settings in `jungle_config.json` next to `seekr_jungle.exe`.
-- The executable needs no installer and no internet connection.
-- If Windows SmartScreen prompts on first launch, choose "More info" and then "Run anyway".
+- Settings (difficulty, first move, flip, sound, AI-vs-AI) are stored in the
+  browser's local storage.
+- No internet connection is required. No data leaves the machine.
+- `jungle-standalone.html` is the same game as `index.html` with everything
+  inlined for maximum portability.
+
+## Deploying to Cloudflare Pages
+
+This folder is a complete static site. In the Cloudflare Pages dashboard
+choose **Upload assets** and drop this folder in — no build command, no output
+directory, no environment variables. Alternatively point a Git integration at
+the repository with build command `npm run build` and output directory
+`release`.
 
 ## Credits
 
 - **Model**: seekr-inkling-2-small
 - **Code Agent**: Claude Code
-- **Framework**: PyQt6
-- **Game**: Jungle (Dou Shou Qi) - Traditional Chinese board game
+- **Game**: Jungle (Dou Shou Qi) — traditional Chinese board game
 
 ## References
 
@@ -156,4 +122,4 @@ jade-green (human, bottom) pieces with radial gradients and drop shadows.
 
 ## License
 
-© 2024 Seekr. All rights reserved.
+© Seekr. All rights reserved.

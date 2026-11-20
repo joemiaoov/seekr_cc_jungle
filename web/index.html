@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="Jungle (Dou Shou Qi) — the classic Chinese animal chess, playable in the browser against a strong WebAssembly AI." />
+  <meta name="color-scheme" content="dark" />
+  <title>Jungle · 鬥獸棋 — Dou Shou Qi</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🐯</text></svg>" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="toolbar">
+    <span class="app-title">Jungle <span class="app-subtitle">鬥獸棋 · DOU SHOU QI</span></span>
+    <span class="spacer"></span>
+    <button class="tool-btn" id="btnNewGame" type="button">New Game<span class="kbd">Ctrl+N</span></button>
+    <button class="tool-btn" id="btnFlip" type="button">Flip Board<span class="kbd">Ctrl+F</span></button>
+    <button class="tool-btn" id="btnRules" type="button">Rules</button>
+    <button class="tool-btn" id="btnAbout" type="button">About</button>
+  </header>
+
+  <main class="app-body">
+    <section class="board-wrap" id="boardWrap" aria-label="Game board">
+      <canvas id="board" role="img" aria-label="Jungle game board"></canvas>
+    </section>
+
+    <aside class="side-panel">
+      <section class="card" aria-label="Turn and material">
+        <div class="card-title">Turn</div>
+        <div class="turn-row">
+          <div class="side-disc" id="sideDisc" aria-hidden="true"></div>
+          <div>
+            <div class="turn-label" id="turnLabel">Your turn</div>
+            <div class="status-line" id="statusLine">Select a piece to move</div>
+          </div>
+        </div>
+        <div class="trays">
+          <div class="tray">
+            <div class="tray-caption">You captured</div>
+            <div class="tray-glyphs" id="trayYou"><span class="none">—</span></div>
+          </div>
+          <div class="tray">
+            <div class="tray-caption">AI captured</div>
+            <div class="tray-glyphs" id="trayAi"><span class="none">—</span></div>
+          </div>
+        </div>
+        <div class="material-line" id="materialLine">Material: level</div>
+      </section>
+
+      <section class="card" aria-label="Controls">
+        <button class="btn-primary" id="btnNewGame2" type="button">New Game</button>
+
+        <div class="ctl-row">
+          <div class="ctl-caption">First move</div>
+          <div class="pill-group" role="group" aria-label="Who moves first">
+            <button class="pill" id="firstYou" type="button" aria-pressed="true">You</button>
+            <button class="pill" id="firstAi" type="button" aria-pressed="false">AI</button>
+          </div>
+        </div>
+
+        <div class="ctl-row">
+          <div class="ctl-caption">Difficulty</div>
+          <div class="pill-group" role="group" aria-label="AI difficulty">
+            <button class="pill difficulty-pill" data-difficulty="easy" type="button" aria-pressed="false">Easy</button>
+            <button class="pill difficulty-pill" data-difficulty="medium" type="button" aria-pressed="true">Medium</button>
+            <button class="pill difficulty-pill" data-difficulty="hard" type="button" aria-pressed="false">Hard</button>
+          </div>
+        </div>
+
+        <div class="toggles">
+          <button class="toggle" id="toggleAiVsAi" type="button" aria-pressed="false">AI vs AI</button>
+          <button class="toggle" id="toggleFlip" type="button" aria-pressed="false">Flip</button>
+          <button class="toggle" id="toggleSound" type="button" aria-pressed="true">Sound</button>
+          <span class="move-count" id="moveCount">Move 0</span>
+        </div>
+      </section>
+
+      <section class="card moves-card" aria-label="Move history">
+        <div class="card-title">Move History</div>
+        <ol class="move-list" id="moveList"><li class="move-empty">No moves yet.</li></ol>
+      </section>
+    </aside>
+  </main>
+
+  <footer class="statusbar" id="statusbar">
+    <span class="dot" aria-hidden="true"></span>
+    <span id="statusText">Loading…</span>
+  </footer>
+
+  <!-- Rules modal -->
+  <div class="modal-overlay" id="rulesModal" role="dialog" aria-modal="true" aria-labelledby="rulesTitle" aria-hidden="true">
+    <div class="modal">
+      <div class="modal-title" id="rulesTitle">Jungle (Dou Shou Qi) Rules</div>
+      <div class="modal-body">
+        <h3>Objective</h3>
+        <p>Move a piece into the enemy den, or capture every enemy piece. If you have no legal move, you lose.</p>
+
+        <h3>Piece Rankings</h3>
+        <p>Higher ranks capture lower ranks (equal ranks capture each other):</p>
+        <table>
+          <thead><tr><th>Piece</th><th>Rank</th><th>Glyph</th></tr></thead>
+          <tbody>
+            <tr><td>Elephant</td><td>8</td><td>🐘</td></tr>
+            <tr><td>Lion</td><td>7</td><td>🦁</td></tr>
+            <tr><td>Tiger</td><td>6</td><td>🐯</td></tr>
+            <tr><td>Leopard</td><td>5</td><td>🐆</td></tr>
+            <tr><td>Wolf</td><td>4</td><td>🐺</td></tr>
+            <tr><td>Dog</td><td>3</td><td>🐶</td></tr>
+            <tr><td>Cat</td><td>2</td><td>🐱</td></tr>
+            <tr><td>Rat</td><td>1</td><td>🐭</td></tr>
+          </tbody>
+        </table>
+
+        <h3>Movement</h3>
+        <ul>
+          <li>Pieces move one square orthogonally, except lions and tigers.</li>
+          <li>The <strong>lion</strong> may jump a river in either straight line: the 4-row gap (rows 3&ndash;7) and the 3-column gap across a pond (cols 1&ndash;4 or 7&ndash;4), provided no rat is in the river along the path. It lands on the first square past the river.</li>
+          <li>The <strong>tiger</strong> may jump only the 3-column gap across a pond (cols 1&ndash;4 or 7&ndash;4) — never the 4-row gap. Same landing and anti-rat rules.</li>
+          <li>Rats are the only pieces that may enter the river, and they may move freely in the water.</li>
+        </ul>
+
+        <h3>Capture Rules</h3>
+        <ul>
+          <li>A piece may capture an enemy piece of equal or lower rank, with two exceptions:</li>
+          <li>The rat may capture the elephant, but only from land (never from the river, and the elephant can never capture a rat in the river).</li>
+          <li>A rat in the river can only be captured by another rat in the river.</li>
+          <li>Lions and tigers may capture across the river with a jump (same restrictions as their movement: the tiger only across the 3-column gap).</li>
+        </ul>
+
+        <h3>Special Squares</h3>
+        <ul>
+          <li><strong>Den:</strong> entering the enemy den wins the game. Pieces may not enter their own den.</li>
+          <li><strong>Trap:</strong> any piece standing in an enemy trap is helpless — its effective rank is 0, so any enemy piece can capture it.</li>
+        </ul>
+
+        <h3>Draws</h3>
+        <ul>
+          <li>Threefold repetition of the same position with the same side to move.</li>
+          <li>The 200-ply move limit is reached.</li>
+        </ul>
+      </div>
+      <div class="modal-footer">
+        <button class="btn-primary" id="closeRules" type="button" style="width:auto;padding:9px 26px">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- About modal -->
+  <div class="modal-overlay" id="aboutModal" role="dialog" aria-modal="true" aria-labelledby="aboutTitle" aria-hidden="true">
+    <div class="modal">
+      <div class="modal-title" id="aboutTitle">About Jungle</div>
+      <div class="modal-body">
+        <p><strong>Jungle · Dou Shou Qi</strong> — the classic Chinese animal chess, reimagined as a fully offline, single-page web application.</p>
+        <ul>
+          <li><strong>Version:</strong> 1.0.0</li>
+          <li><strong>Engine:</strong> Rust compiled to WebAssembly (minimax, alpha-beta pruning, iterative deepening, quiescence search)</li>
+          <li><strong>UI:</strong> Vanilla JavaScript + Canvas 2D — no frameworks, no build step for the runtime</li>
+          <li><strong>Model:</strong> seekr-inkling-2-small</li>
+          <li><strong>Agent:</strong> Claude Code</li>
+          <li><strong>© 2024 Seekr</strong></li>
+        </ul>
+      </div>
+      <div class="modal-footer">
+        <button class="btn-primary" id="closeAbout" type="button" style="width:auto;padding:9px 26px">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Game over modal -->
+  <div class="modal-overlay" id="gameOverModal" role="dialog" aria-modal="true" aria-labelledby="gameOverTitle" aria-hidden="true">
+    <div class="modal">
+      <div class="modal-title">Game Over</div>
+      <div class="modal-body">
+        <div class="gameover-big" id="gameOverTitle">You win!</div>
+        <p class="gameover-sub" id="gameOverSub">The enemy den has fallen.</p>
+      </div>
+      <div class="modal-footer">
+        <button class="btn-primary" id="gameOverNewGame" type="button" style="width:auto;padding:9px 26px">New Game</button>
+        <button class="tool-btn" id="gameOverClose" type="button">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>

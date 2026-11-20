@@ -1,0 +1,15 @@
+{
+  "name": "seekr-jungle",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Jungle (Dou Shou Qi) — a fully static browser game: Rust/WebAssembly engine, vanilla JS UI.",
+  "scripts": {
+    "build": "node tools/build.mjs",
+    "serve": "node tools/serve.mjs",
+    "start": "node tools/serve.mjs",
+    "test": "cargo test --manifest-path web/engine/Cargo.toml"
+  },
+  "devDependencies": {
+    "puppeteer-core": "^25.18.1"
+  }
+}

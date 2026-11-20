@@ -4,132 +4,155 @@
 
 | Concern | Choice | Reason |
 |---|---|---|
-| Language | Python 3.11+ | Existing codebase, fast iteration, rich ecosystem |
-| GUI | PyQt6 | Native Windows look, mature, PyInstaller-friendly, DPI-aware |
-| AI | Alpha-beta + iterative deepening + aspiration windows | Proven, deterministic, tunable difficulty |
-| Packaging | PyInstaller (onefile `--windowed`) | Single EXE, no install |
-| Testing | pytest | Integrated, fast |
+| Engine language | Rust → WebAssembly (`wasm32-unknown-unknown`) | Native-speed search in the browser, memory-safe, no plugins |
+| JS↔WASM bridge | `wasm-bindgen` (`--target web`) | Standard, minimal glue |
+| UI | Vanilla HTML/CSS/JS, canvas rendering | No frameworks, no build tooling at runtime, fully static |
+| AI host | Web Worker (module worker), main-thread fallback | UI stays responsive while the engine searches |
+| Packaging | Static files + single-file `jungle-standalone.html` | `file://`-safe and directly deployable to static hosts |
+| Testing | `cargo test` (engine) + headless-Chrome smoke test (`tools/smoke.mjs`) | Logic and end-to-end coverage |
 
 ## Module Map
 
 ```
-src/
-  main.py                 # Entry: QApplication + MainWindow; `python -m src.main`;
-                          # also `--smoke` and the frozen-path/`__main__` sys.path bootstrap
-  game/
-    piece.py              # PieceType, Player, Piece, create_initial_pieces
-    board.py              # Terrain, dens, traps, river jump geometry
-    move.py               # Move dataclass, MoveValidator
-    rules.py              # Legal moves, capture legality, Rules.result(), Rules.position_key()
-    game_state.py         # Game controller (turns, win + draw detection, repetition tracking)
-  ai/
-    engine.py             # AIEngine: IDDFS + aspiration windows + alpha-beta + TT +
-                          # LMR/null-move + SEE ordering + den-threat extension
-    evaluation.py         # Material + position + mobility + tactics
-    worker.py             # AIWorker (QThread) — search off the UI thread
-  ui/
-    board_widget.py       # Board rendering, mouse input, flip rendering, move animation
-    game_panel.py         # Side panel cards: turn/captured trays, controls, move history
-    main_window.py        # Toolbar, layout, orchestration, AI wiring, sounds
-    pieces.py             # Piece rendering (radial gradients, drop shadows)
-    sounds.py             # Synthesized sound effects (stdlib wave + QSoundEffect)
-    theme.py              # Lacquer & Jade palette + all stylesheets (single source)
-  utils/
-    config.py             # Config dataclass; load/save next to exe (frozen) or repo root
-build.py                  # Clean → PyInstaller onefile → release/
-tests/                    # pytest suite (rules, board, ai, game state, config)
+web/
+  index.html            # page shell: toolbar, board canvas, side panel
+  styles.css            # Lacquer & Jade theme (single source of truth)
+  js/
+    main.js             # entry point: worker lifecycle, game state, UI wiring
+    board.js            # canvas board renderer, input handling, animations
+    worker.js           # module worker owning the WASM engine instance
+    audio.js            # synthesized SFX (Web Audio), no asset files
+    storage.js          # localStorage persistence (keys prefixed `jungle.`)
+  engine/               # Rust crate `jungle-engine`
+    src/
+      piece.rs          # PieceType, Player, ranks, movement tables
+      board.rs          # terrain layout, dens, traps, river geometry, jump rules
+      moves.rs          # Move representation
+      rules.rs          # legal moves, capture legality, result detection,
+                        # repetition key
+      game.rs           # game controller: turns, win/draw detection,
+                        # repetition tracking, ply cap
+      eval.rs           # evaluation function (material + position + mobility)
+      engine.rs         # search: IDDFS + aspiration windows + alpha-beta + TT
+                        # + LMR/null-move + killer/history + SEE + quiescence
+      lib.rs            # wasm-bindgen surface: JungleEngine class
+    tests/integration.rs
+tools/
+  build.mjs             # cargo → wasm-bindgen → release/ assembly (+ standalone)
+  serve.mjs             # static dev server for release/
+  smoke.mjs             # headless-Chrome end-to-end test (http and file://)
+```
+
+## Data Flow
+
+```
+user click → main.js → worker.js (postMessage)
+                          │
+                          ▼
+                    jungle_engine.wasm   (rules + search, authoritative)
+                          │
+                          ▼
+                 state JSON (serde) → main.js → board.js re-render + panel
+```
+
+The engine is the single source of truth for rules and game state. The UI
+never decides legality; it asks the engine for legal moves and renders what
+comes back. All communication across the worker boundary is plain JSON.
+
+Engine state JSON (abridged):
+
+```json
+{
+  "pieces": [{ "type": "lion", "rank": 7, "player": "top|bottom",
+               "symbol": "🦁", "col": 0, "row": 0 }],
+  "currentSide": "bottom",
+  "humanPlayer": "bottom",
+  "isGameOver": false,
+  "winner": null,
+  "drawReason": null,
+  "legalMoves": [{ "from": {"col": 0, "row": 0}, "to": {"col": 0, "row": 1} }],
+  "history": [{ "from": {...}, "to": {...}, "isJump": false, "isCapture": false }]
+}
 ```
 
 ## Key Design Decisions
 
-### One source of truth for the game result
-`Rules.result(pieces, side_to_move) -> Optional[Player]` decides the game:
-1. A piece on any den square ⇒ that piece's owner wins.
-2. One side has no pieces ⇒ the other side wins.
-3. The side to move has no legal moves ⇒ that side loses.
-
-Draws are decided by the game controller, not `Rules.result` (they need history,
-which `Rules` is stateless about):
-- Threefold repetition of `Rules.position_key(pieces, side_to_move)` ⇒ draw.
-- 200 half-moves played ⇒ draw (`Game(max_plies=...)`, default
-  `Rules.DEFAULT_PLY_LIMIT`). The outcome is stored on the state as
-  `draw_reason` (`"repetition"` / `"ply_limit"`) with `winner=None`.
-
-`Game.make_move` switches the turn first, then asks `result()` — so "the move
-I just made wins the game" is detected correctly — and then checks the draw
-conditions. `AIEngine` uses the same `result()` for terminal detection, so
-search and game never disagree (the engine's transposition key is the same
-`Rules.position_key`).
+### One source of truth for rules
+`rules.rs` decides legality and game result; `game.rs` adds turn order,
+repetition tracking (via `PositionKey`) and the 200-ply draw cap. The search
+uses the same `result()` and repetition key, so search and game can never
+disagree about the outcome.
 
 ### Standard (Wikipedia) rules
-- Lion jumps horizontally and vertically across a river; tiger vertically only.
-  A jump starts on a bank, crosses ≥1 contiguous water squares, and lands on
-  the first non-water square. A rat on any intervening water square blocks it.
-- Only the rat may enter water. A rat in water can only be captured by another
-  rat in the water. A rat in water cannot capture the elephant.
+- Lion jumps the 4-row gap and the 3-column pond gap across the river; the
+  tiger jumps only the 3-column gap. A jump starts on a bank, crosses ≥1
+  contiguous water squares and lands on the first non-water square. A rat on
+  any intervening water square blocks the jump.
+- Only the rat may enter water. A rat in water can only be captured by a rat
+  in water, and cannot capture the elephant.
 - A piece on one of the **opponent's** trap squares is reduced to effective
-  rank 0 and may be captured by any piece. A piece on its own trap is unaffected.
-- Equal rank: the attacker wins. No mutual destruction.
-- Elephant never captures the rat; the rat (on land) captures the elephant.
-
-### Trap evaluation mirrors trap rules
-`Evaluation._is_on_enemy_trap` uses the same side-of-trap logic as
-`Rules.effective_rank`; both are cross-checked by tests.
+  rank 0 and may be captured by anything; own traps don't affect a piece.
+- Equal rank: attacker wins. Elephant never captures the rat; the land rat
+  captures the elephant.
 
 ### AI architecture
 - Iterative deepening with aspiration windows (fail-high/low re-search with
   widening bounds); depth limited by difficulty: 2 / 4 / 7, with time limits
   0.6 / 1.0 / 3.0 s.
-- Alpha-beta pruning with a transposition table keyed by
-  `Rules.position_key(pieces, side_to_move)`; entries store depth, score, flag
-  (exact / lower / upper) and best move.
-- Move ordering: TT move → captures (MVV-LVA, tie-broken by SEE) → killer moves
-  → history heuristic → den-ward progression. Captures are never pruned by
-  heuristics.
-- Quiescence search (captures only, SEE-pruned) at the leaves.
-- Late-move reductions on quiet, non-killer late moves; null-move pruning when
-  not in check; a den-threat extension deepens the search when a capture of
-  the enemy den is one move away.
-- Immediate-win check at the root before searching.
-- Search runs on a `QThread` (`src/ai/worker.py`); the UI stays responsive and
-  input is ignored while the AI is thinking.
+- Alpha-beta with a transposition table keyed by position; entries store
+  depth, score, flag (exact/lower/upper) and best move.
+- Move ordering: TT move → captures (MVV-LVA tie-broken by SEE) → killer
+  moves → history heuristic → den-ward progression.
+- Capture-only quiescence search (SEE-pruned) at the leaves; late-move
+  reductions on quiet moves; null-move pruning when not in check; a den-threat
+  extension (search deepens when an enemy-den capture is one move away).
+- Immediate-win check at the root.
+- The search runs in a dedicated worker; the main thread renders and handles
+  input. Input is ignored while the AI is thinking.
+
+### file:// and Cloudflare Pages compatibility
+- No CDN, fonts, or images — everything is local or inlined (the favicon is a
+  data URI; sounds are synthesized; piece glyphs are system emoji).
+- The wasm binary is loaded from bytes, never via `fetch` of a `file://` URL:
+  `main.js` reads `window.__JUNGLE_WASM_BASE64` when present (standalone
+  build) or fetches `pkg/jungle_engine_bg.wasm` over http(s).
+- `release/jungle-standalone.html` inlines CSS + JS + base64 wasm + the worker
+  source (as a Blob URL). The worker cannot see main-thread globals, so the
+  engine factory is inlined into the worker source by `tools/build.mjs`.
+- `tools/build.mjs` verifies the concatenated classic script parses
+  (`new Function`) and warns on external references (only the SVG namespace
+  identifier is expected).
 
 ### UI / interaction
-- Lacquer & Jade theme: all colours/stylesheets live in `src/ui/theme.py`;
-  the board background, pieces and panel chrome are rendered with gradients and
-  drop shadows (no image assets).
-- Move animation: `board_widget` drives a `QVariantAnimation`
-  (~200 ms OutCubic) that slides the moving piece from origin to destination;
-  the resting board underneath already reflects the new state.
-- Sounds are synthesized at startup with the stdlib `wave` module and played
-  via `QSoundEffect` (`src/ui/sounds.py`); nothing ships as an audio asset.
-  The Sound toggle persists in `jungle_config.json`.
-- The side panel (`game_panel.py`) shows captured-piece trays diffed from the
-  initial setup plus a material-balance readout, and a move-history list that
-  is rebuilt by replaying the game from the initial setup (Move carries no
-  piece type).
-- Flip is a pure view transform (`board_widget.board_flipped`); it never touches
-  game state, sides, or turn order.
-- "First move" (Human / AI) is chosen in the side panel and persisted in
-  `jungle_config.json` together with difficulty, flip state, window size and
-  AI-vs-AI mode.
-- AI-vs-AI: both sides are driven by engines; the human cannot move pieces.
-- High-DPI: `Qt.HighDpiScaleFactorRoundingPolicy.PassThrough`; layout uses
-  expanding policies and a minimum window size; the board scales uniformly
-  (square cells, letterboxed).
+- Lacquer & Jade theme: single stylesheet, gradients and shadows, no assets.
+- Flip is a pure view transform in `board.js` (`_displayPos`); game state,
+  sides and turn order are untouched.
+- First move (human/AI) is a panel toggle persisted in localStorage together
+  with difficulty, flip state, sound and AI-vs-AI mode.
+- The side panel shows captured-piece trays (diffed from the initial setup)
+  with a material balance readout and a numbered move list.
 
-## Packaging
+## Build and Release
 
-`python build.py` → cleans `build/` and `release/`, runs PyInstaller onefile
-(`--windowed`, repo root on `pathex`, no bundled sources), smoke-checks that
-`release/seekr_jungle.exe` exists, and refreshes `release/` with
-`seekr_jungle.exe`, `README.md` (the release-specific variant) and `prompt.md`.
-The release folder is intentionally just those three files.
+`npm run build` (`tools/build.mjs`):
+
+1. `cargo build --release --target wasm32-unknown-unknown`
+2. `wasm-bindgen --target web` → `web/pkg/`
+3. Copies `web/{index.html,styles.css,js,pkg}` into `release/`
+4. Emits `release/jungle-standalone.html` (CSS + JS + base64 wasm inlined)
+5. Self-check: the concatenated script parses; external references warn
+
+`release/` is the deploy root for Cloudflare Pages (static, no build command
+when uploaded directly). `tools/serve.mjs` serves it at
+`http://localhost:8080/` for local verification; `tools/smoke.mjs` runs the
+headless end-to-end test against both the served site and the standalone
+`file://` build.
 
 ## Test Strategy
 
-`tests/` covers rules (trap/rat/jump geometry/result detection), board geometry,
-AI (legality fuzzing across random playouts, node counts, strength smoke-tests),
-game state (full games, den wins, no-legal-moves loss, threefold-repetition draw,
-ply-limit draw, AI-vs-AI termination), config round-trip, and standard-rules
-regressions. Run: `python -m pytest -q`.
+- `cargo test --manifest-path web/engine/Cargo.toml` — rules (trap/rat/jump
+  geometry), result detection, repetition and ply-cap draws, AI legality
+  fuzzing, strength smoke tests.
+- `node tools/smoke.mjs` — boots `release/` in headless Chrome over http and
+  via `file://`: ready state, canvas rendering, a full human move + AI reply,
+  toggles, AI-vs-AI, new-game reset, console-error gate.

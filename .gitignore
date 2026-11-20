@@ -1,3 +1,7 @@
+node_modules/
+web/engine/target/
+web/pkg/
+
 *.pyc
 __pycache__/
 /build/

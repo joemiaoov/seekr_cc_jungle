@@ -1,158 +1,207 @@
 # Jungle (Dou Shou Qi) — Architecture
 
-## Tech Stack
+Two artifacts, one engine. The repository builds a standalone browser game and
+an Arena-entrant WebAssembly component from the same Rust sources; they share
+the rules, the search and the evaluation, and differ only in their outer shell
+(binding + presentation).
+
+```
+┌──────────────────────────────┐     ┌──────────────────────────────┐
+│ release/index.html           │     │ release/seekr-inkling-2-...  │
+│ one self-contained file      │     │ .wasm (Component Model)      │
+│ HTML+CSS+JS+wasm, file:// OK │     │ imports: jungle:arena/       │
+│ human play + AI              │     │   display@1.0.0              │
+└──────────────┬───────────────┘     │ exports: jungle:arena/       │
+               │ same                │   game@1.0.0                 │
+               ▼              ┌──────┴──────────────────────────────┘
+┌──────────────────────────────┐
+│ jungle-engine (Rust crate)   │
+│ rules · search · eval        │
+└──────────────────────────────┘
+```
+
+## Tech stack
 
 | Concern | Choice | Reason |
 |---|---|---|
-| Engine language | Rust → WebAssembly (`wasm32-unknown-unknown`) | Native-speed search in the browser, memory-safe, no plugins |
-| JS↔WASM bridge | `wasm-bindgen` (`--target web`) | Standard, minimal glue |
-| UI | Vanilla HTML/CSS/JS, canvas rendering | No frameworks, no build tooling at runtime, fully static |
-| AI host | Web Worker (module worker), main-thread fallback | UI stays responsive while the engine searches |
-| Packaging | Static files + single-file `jungle-standalone.html` | `file://`-safe and directly deployable to static hosts |
-| Testing | `cargo test` (engine) + headless-Chrome smoke test (`tools/smoke.mjs`) | Logic and end-to-end coverage |
+| Engine | Rust → `wasm32-unknown-unknown` | Native-speed search, memory safety, one source for both artifacts |
+| Arena entrant | WebAssembly **Component** via `wasm-tools component new` | The Arena's contract is `jungle:arena@1.0.0`; a bare module cannot carry the interface type |
+| Standalone web binding | `wasm-bindgen --target web` (feature `standalone`) | Minimal glue, JSON-over-string protocol identical to the legacy UI |
+| UI | Vanilla HTML/CSS/JS, canvas board | No frameworks, no runtime deps, fully static, works from `file://` |
+| AI host | Web Worker, main-thread fallback | UI stays responsive while the engine searches |
+| Rules profile | `rules/desktop-jungle-v2.json` (digest-pinned) | The exact profile the Arena enforces; the engine implements it, the UI labels it |
+| Conformance | `tools/conformance-host` in real Chrome via puppeteer-core | The in-repo acceptance path mirrors the Arena admission pipeline |
+| Testing | `cargo test` + conformance (82 checks) + parity + smoke | Logic, contract, cross-build equivalence, end-to-end |
 
-## Module Map
+## Module map
 
 ```
 web/
-  index.html            # page shell: toolbar, board canvas, side panel
-  styles.css            # Lacquer & Jade theme (single source of truth)
+  index.html             # page shell (authoring source for release/index.html)
+  styles.css             # Lacquer & Jade theme
   js/
-    main.js             # entry point: worker lifecycle, game state, UI wiring
-    board.js            # canvas board renderer, input handling, animations
-    worker.js           # module worker owning the WASM engine instance
-    audio.js            # synthesized SFX (Web Audio), no asset files
-    storage.js          # localStorage persistence (keys prefixed `jungle.`)
-  engine/               # Rust crate `jungle-engine`
+    main.js              # entry: worker wiring, UI state, modals, download
+    board.js             # canvas renderer + input + animations (view-only flip)
+    worker.js            # module worker owning the WASM engine instance
+    audio.js             # synthesized SFX (Web Audio), no asset files
+    storage.js           # localStorage persistence (jungle.* keys)
+  engine/                # crate `jungle-engine`
     src/
-      piece.rs          # PieceType, Player, ranks, movement tables
-      board.rs          # terrain layout, dens, traps, river geometry, jump rules
-      moves.rs          # Move representation
-      rules.rs          # legal moves, capture legality, result detection,
-                        # repetition key
-      game.rs           # game controller: turns, win/draw detection,
-                        # repetition tracking, ply cap
-      eval.rs           # evaluation function (material + position + mobility)
-      engine.rs         # search: IDDFS + aspiration windows + alpha-beta + TT
-                        # + LMR/null-move + killer/history + SEE + quiescence
-      lib.rs            # wasm-bindgen surface: JungleEngine class
-    tests/integration.rs
+      piece.rs           # Animal, Side, rank tables
+      board.rs           # 7×9 terrain, dens, traps, river, jump geometry
+      moves.rs           # Move representation
+      rules.rs           # legal moves, capture legality, result detection,
+                         # PositionKey (repetition), adjudication order
+      game.rs            # turn order, repetition tracking, ply cap, status
+      eval.rs            # evaluation (material + positional + mobility)
+      engine.rs          # IDDFS + aspiration windows + alpha-beta + TT +
+                         # quiescence + LMR + null-move + den-threat extension
+      identity.rs        # the exact Arena identity strings (unit-tested)
+      render.rs          # 448×576 RGBA frame painter shared by both shells
+      wasm_api.rs        # `standalone` feature: wasm-bindgen JungleEngine
+      lib.rs             # WIT bindings + 'component' module: info/init/choose-move/render
+    examples/parity.rs   # native driver for npm run parity
+wit/jungle.wit           # jungle:arena/competitor@1.0.0 (imports display,
+                         # exports game); referenced in place by the crate
 tools/
-  build.mjs             # cargo → wasm-bindgen → release/ assembly (+ standalone)
-  serve.mjs             # static dev server for release/
-  smoke.mjs             # headless-Chrome end-to-end test (http and file://)
+  build.mjs              # one command builds BOTH artifacts + SHA256.txt
+  arena-lib.mjs          # shared referee/adjudication for the tools
+  conformance.mjs        # 82-check admission suite (browser)
+  conformance-host/      # in-browser harness: opens both components isolated
+  fixture-opponent/      # deterministic fixture entrant (Rust→component)
+  parity.mjs             # native vs component (moves, vectors, frames)
+  strength.mjs           # 40-game benchmark → build/strength/results.json
+  smoke.mjs              # headless-Chrome http + file:// smoke test
+  serve.mjs              # static dev server
+docs/
+  STRENGTH.md            # honest strength report (incl. missing baseline)
+  screenshots/           # UI evidence captured by tools/shots.mjs
+release/                 # the two artifacts + SHA256.txt + README.md
 ```
 
-## Data Flow
+## The two shells around one engine
 
-```
-user click → main.js → worker.js (postMessage)
-                          │
-                          ▼
-                    jungle_engine.wasm   (rules + search, authoritative)
-                          │
-                          ▼
-                 state JSON (serde) → main.js → board.js re-render + panel
-```
+### Standalone game (`release/index.html`)
 
-The engine is the single source of truth for rules and game state. The UI
-never decides legality; it asks the engine for legal moves and renders what
-comes back. All communication across the worker boundary is plain JSON.
-
-Engine state JSON (abridged):
-
-```json
-{
-  "pieces": [{ "type": "lion", "rank": 7, "player": "top|bottom",
-               "symbol": "🦁", "col": 0, "row": 0 }],
-  "currentSide": "bottom",
-  "humanPlayer": "bottom",
-  "isGameOver": false,
-  "winner": null,
-  "drawReason": null,
-  "legalMoves": [{ "from": {"col": 0, "row": 0}, "to": {"col": 0, "row": 1} }],
-  "history": [{ "from": {...}, "to": {...}, "isJump": false, "isCapture": false }]
-}
-```
-
-## Key Design Decisions
-
-### One source of truth for rules
-`rules.rs` decides legality and game result; `game.rs` adds turn order,
-repetition tracking (via `PositionKey`) and the 200-ply draw cap. The search
-uses the same `result()` and repetition key, so search and game can never
-disagree about the outcome.
-
-### Standard (Wikipedia) rules
-- Lion jumps the 4-row gap and the 3-column pond gap across the river; the
-  tiger jumps only the 3-column gap. A jump starts on a bank, crosses ≥1
-  contiguous water squares and lands on the first non-water square. A rat on
-  any intervening water square blocks the jump.
-- Only the rat may enter water. A rat in water can only be captured by a rat
-  in water, and cannot capture the elephant.
-- A piece on one of the **opponent's** trap squares is reduced to effective
-  rank 0 and may be captured by anything; own traps don't affect a piece.
-- Equal rank: attacker wins. Elephant never captures the rat; the land rat
-  captures the elephant.
-
-### AI architecture
-- Iterative deepening with aspiration windows (fail-high/low re-search with
-  widening bounds); depth limited by difficulty: 2 / 4 / 7, with time limits
-  0.6 / 1.0 / 3.0 s.
-- Alpha-beta with a transposition table keyed by position; entries store
-  depth, score, flag (exact/lower/upper) and best move.
-- Move ordering: TT move → captures (MVV-LVA tie-broken by SEE) → killer
-  moves → history heuristic → den-ward progression.
-- Capture-only quiescence search (SEE-pruned) at the leaves; late-move
-  reductions on quiet moves; null-move pruning when not in check; a den-threat
-  extension (search deepens when an enemy-den capture is one move away).
-- Immediate-win check at the root.
-- The search runs in a dedicated worker; the main thread renders and handles
-  input. Input is ignored while the AI is thinking.
-
-### file:// and Cloudflare Pages compatibility
-- No CDN, fonts, or images — everything is local or inlined (the favicon is a
-  data URI; sounds are synthesized; piece glyphs are system emoji).
-- The wasm binary is loaded from bytes, never via `fetch` of a `file://` URL:
-  `main.js` reads `window.__JUNGLE_WASM_BASE64` when present (standalone
-  build) or fetches `pkg/jungle_engine_bg.wasm` over http(s).
-- `release/jungle-standalone.html` inlines CSS + JS + base64 wasm + the worker
-  source (as a Blob URL). The worker cannot see main-thread globals, so the
-  engine factory is inlined into the worker source by `tools/build.mjs`.
-- `tools/build.mjs` verifies the concatenated classic script parses
-  (`new Function`) and warns on external references (only the SVG namespace
-  identifier is expected).
-
-### UI / interaction
-- Lacquer & Jade theme: single stylesheet, gradients and shadows, no assets.
-- Flip is a pure view transform in `board.js` (`_displayPos`); game state,
+- `tools/build.mjs` compiles the engine with `--features standalone`,
+  runs `wasm-bindgen --target web`, then inlines CSS + JS + the wasm bytes +
+  the worker source (as a Blob URL) into a single HTML file. The only external
+  references are two outbound *links* (GitHub, Arena) — never fetched.
+- The UI talks to the engine through a JSON protocol (`{pieces, currentSide,
+  legalMoves, history, ...}`), the same contract the legacy build used. The UI
+  never decides legality; it renders what the engine reports.
+- AI runs in a Web Worker; the main thread stays responsive. Hard difficulty
+  is **1 second of wall clock per move**: the binding (`wasm_api.rs`) sets a
+  900 ms `js_sys::Date` deadline inside the search as a backstop, and the JS
+  side enforces the 1 s ceiling when awaiting the reply. The search itself is
+  node-budgeted and wall-clock-free, so the *component* (which has no clock)
+  is deterministic.
+- **Flip is a view transform only** (`_displayPos` in `board.js`). Game state,
   sides and turn order are untouched.
-- First move (human/AI) is a panel toggle persisted in localStorage together
-  with difficulty, flip state, sound and AI-vs-AI mode.
-- The side panel shows captured-piece trays (diffed from the initial setup)
-  with a material balance readout and a numbered move list.
+- Move history, captured trays, material balance, sounds, flip, undo,
+  first-move choice, difficulty, AI-vs-AI — all persisted via
+  `localStorage` (`jungle.*`).
 
-## Build and Release
+### Arena component (`release/*.wasm`)
+
+- `cargo build --target wasm32-unknown-unknown` with **default features**
+  (no wasm-bindgen, no clock, no RNG from the platform), then
+  `wasm-tools component new` against `wit/jungle.wit`.
+- Exports `jungle:arena/game@1.0.0`:
+  - `info() -> metadata` — identity exactly as unit-tested in `identity.rs`
+    (title `seekr-inkling-2-small · ClaudeCode · Seekr`, rules digest
+    `a457bbc0…`, GitHub URL, engine/runtime strings).
+  - `init(settings)` — `{ seat, difficulty, seed }`; seeds the per-match
+    PRNG; `u32` seed, fully deterministic per (seed, node-budget).
+  - `choose-move(state, legal, node-budget) -> u32` — index into **this call's**
+    `legal` list. Search depth/branching come from the budget, not from a
+    difficulty table: the difficulty only sets a cap (Easy 2,000 / Medium
+    40,000 / Hard 600,000 nodes) and the referee's budget wins below the cap.
+  - `render(state, flipped, progress)` — paints a 448×576 opaque RGBA frame
+    (view-only flip) and calls `display.present(width, height, rgba)`.
+- Imports **only** `jungle:arena/display@1.0.0`. No WASI, no clocks, no random
+  sources — instance isolation and determinism follow from that.
+- The 8-byte component preamble and the single import/export pair are
+  re-verified on every `npm run build` and again by `npm run conformance`.
+
+## Determinism & the cross-build parity bug
+
+Same (state, seed, budget) ⇒ same move, on any 32/64-bit host. The subtle
+failure mode was `u64 % (len as usize)` in the root tie-break: on wasm32
+`usize` is 32 bits, so the modulo disagreed with the native 64-bit build and
+the two could pick different moves from equally-good roots. Fixed by reducing
+in `u64` first, then narrowing. Consequences, all verified:
+
+- `npm run parity`: 6/6 identical root picks, 23/23 portable vectors agree,
+  settled frames byte-identical (both orientations).
+- `tools/conformance.mjs`: determinism + instance-isolation checks pass;
+  three full matches complete at seed 20261120 / 20,000 nodes / 5 s per move.
+- `npm run strength` numbers (docs/STRENGTH.md) come from the post-fix build.
+
+Rule going forward: **no width-narrowing integer casts** (`as usize`,
+`as u32`, `as u16`) may appear on a value that influences move selection or
+scoring unless the value is provably in range on every target. Keep the
+search path 64-bit clean.
+
+## Rules of record
+
+`rules/desktop-jungle-v2.json` is the authoritative profile: 7×9 board,
+`row*7+col` indexing from the blue (top) den, red moves first, Lion jumps
+`{2,3}` water-length gaps (4-row river and 3-column pond), Tiger only `{2}`,
+any rat on a traversed water square blocks a jump, rats alone enter water,
+rat-in-water only capturable by rat-in-water, rat beats elephant on land,
+occupying an enemy trap sets effective rank to 0 (capturable by anything),
+100-ply no-capture draw, threefold repetition draw, adjudication order
+**den → elimination → immobilization → repetition → no-capture**.
+
+`rules.rs` implements exactly this; the adjudication order is mirrored in
+`tools/arena-lib.mjs` so the conformance referee and the engine cannot drift.
+
+## Build & release
 
 `npm run build` (`tools/build.mjs`):
 
-1. `cargo build --release --target wasm32-unknown-unknown`
-2. `wasm-bindgen --target web` → `web/pkg/`
-3. Copies `web/{index.html,styles.css,js,pkg}` into `release/`
-4. Emits `release/jungle-standalone.html` (CSS + JS + base64 wasm inlined)
-5. Self-check: the concatenated script parses; external references warn
+1. `cargo build --release --target wasm32-unknown-unknown` (component path).
+2. `wasm-tools component new` → verify preamble + import/export shape +
+   ≤ 24 MiB; write `release/seekr-inkling-2-small-claudecode-seekr-1.0.0.wasm`.
+3. `cargo build --release --features standalone` + `wasm-bindgen --target web`.
+4. Inline CSS/JS/wasm/worker into `release/index.html`; inject the component's
+   filename, byte length and SHA-256 for the in-page Arena download button.
+   Verify: concatenated script parses (`new Function`), no unexpected external
+   references, single `export` statements only in the right places.
+5. Rewrite `release/SHA256.txt` and `release/README.md` from the actual bytes.
 
-`release/` is the deploy root for Cloudflare Pages (static, no build command
-when uploaded directly). `tools/serve.mjs` serves it at
-`http://localhost:8080/` for local verification; `tools/smoke.mjs` runs the
-headless end-to-end test against both the served site and the standalone
-`file://` build.
+**Any engine change invalidates both hashes.** Commit `release/` as one unit
+with the source change; never hand-edit the hashes.
 
-## Test Strategy
+`release/` is self-contained: copy the two files (or just `index.html`)
+anywhere and it works. There is intentionally no deploy step wired up — upload
+to the Arena is a human decision.
 
-- `cargo test --manifest-path web/engine/Cargo.toml` — rules (trap/rat/jump
-  geometry), result detection, repetition and ply-cap draws, AI legality
-  fuzzing, strength smoke tests.
-- `node tools/smoke.mjs` — boots `release/` in headless Chrome over http and
-  via `file://`: ready state, canvas rendering, a full human move + AI reply,
-  toggles, AI-vs-AI, new-game reset, console-error gate.
+## Test strategy
+
+- `cargo test` — rules (traps, rat/elephant, jump geometry, repetition),
+  result detection, adjudication order, identity strings, frame painter,
+  engine invariants (legality fuzzing, color-antisymmetric eval).
+- `npm run conformance` (`tools/conformance.mjs` + `tools/conformance-host/`) —
+  browser-driven admission: metadata, size/hash match, module shape, handshake/
+  timeout/forfeit handling, portable vectors, adjudication table, determinism,
+  instance isolation, and three full games at seed 20261120.
+- `npm run parity` (`tools/parity.mjs` + `web/engine/examples/parity.rs`) —
+  native vs component equivalence (moves, vectors, frames).
+- `npm run strength` (`tools/strength.mjs`) — 40 games vs the easy
+  configuration + self-play; writes `build/strength/results.json`; summarized
+  in `docs/STRENGTH.md`.
+- `node tools/smoke.mjs` — headless Chrome against the built `release/` over
+  http and `file://`: boot, canvas non-blank, a full human move + AI reply,
+  toggles, AI-vs-AI, new-game reset, Arena download button, console-error
+  gate.
+
+## Known limits / non-goals
+
+- The Arena component has no clock; its per-move cost is bounded by the
+  caller's node budget. The 1 s Hard promise applies to the standalone game.
+- Rendering is deliberately simple (flat shapes + glyphs); it exists to satisfy
+  the `display.present` contract and the in-browser thumbnail, not to be art.
+- `web/` and `release/` are committed together; `web/pkg/` and
+  `tools/fixture-opponent/target/` are gitignored build caches.

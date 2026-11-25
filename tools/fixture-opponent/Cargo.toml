@@ -1,0 +1,20 @@
+[package]
+name = "jungle-fixture-opponent"
+version = "1.0.0"
+edition = "2021"
+description = "Conformance-test fixture opponent for the Jungle Arena contract. Always plays legal index 0. NOT for upload."
+license = "Proprietary"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+wit-bindgen = { version = "0.63.0", default-features = false, features = ["macros", "bitflags", "realloc"] }
+
+[profile.release]
+opt-level = 2
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true

@@ -1,178 +1,224 @@
-//! WASM bindings for the Jungle (Dou Shou Qi) engine.
+//! Jungle (Dou Shou Qi) — Arena competitor component.
 //!
-//! The JS side talks to a single `JungleEngine` class. All complex data
-//! crosses the boundary as JSON strings; moves in/out use `{from:{col,row},
-//! to:{col,row}}` objects.
-
-#![cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-
-#[cfg(target_arch = "wasm32")]
-use wasm_bindgen::prelude::*;
+//! This crate compiles to a `wasm32-unknown-unknown` core module that is
+//! wrapped into a WebAssembly Component implementing the `jungle:arena` WIT
+//! world (`wit/jungle.wit` at the repository root):
+//!
+//!   * imports: `jungle:arena/display.present` (the only import),
+//!   * exports: `jungle:arena/game` — `info`, `init`, `choose-move`, `render`.
+//!
+//! Everything else — board representation, rules (`desktop-jungle-v2`), the
+//! search, the evaluation, the software rasteriser — is ordinary Rust and
+//! is exercised by host-side `cargo test`.
 
 pub mod board;
 pub mod engine;
 pub mod eval;
 pub mod game;
+pub mod identity;
 pub mod moves;
 pub mod piece;
+pub mod render;
 pub mod rules;
+#[cfg(feature = "standalone")]
+pub mod wasm_api;
 
-use crate::game::{Game, GameOutcome};
-use crate::moves::Move;
-use crate::piece::unsq;
-#[cfg(target_arch = "wasm32")]
-use crate::engine::AiEngine;
-
-fn piece_json(p: &piece::Piece) -> serde_json::Value {
-    serde_json::json!({
-        "type": p.piece_type.symbol().to_ascii_lowercase(),
-        "rank": p.piece_type.rank(),
-        "player": p.player.as_str(),
-        "symbol": p.symbol(),
-    })
+#[cfg(not(feature = "standalone"))]
+mod bindings {
+    // WIT lives at <repo>/wit/jungle.wit; the crate is at <repo>/web/engine.
+    // The standalone browser build has no use for the component bindings;
+    // without this gate the WIT import leaks into the wasm-bindgen module.
+    wit_bindgen::generate!({ path: "../../wit", world: "competitor" });
 }
 
-fn move_json(m: &Move) -> serde_json::Value {
-    serde_json::json!({
-        "from": { "col": m.from_col, "row": m.from_row },
-        "to": { "col": m.to_col, "row": m.to_row },
-        "isJump": m.is_jump,
-        "isCapture": m.is_capture,
-    })
-}
+#[cfg(not(feature = "standalone"))]
+mod component {
+    use std::cell::RefCell;
 
-fn parse_move(from_col: u8, from_row: u8, to_col: u8, to_row: u8) -> Move {
-    // is_jump / is_capture are annotations; identity is the four coordinates.
-    Move::with_kind(from_col, from_row, to_col, to_row, false, false)
-}
-
-fn state_json(game: &Game) -> serde_json::Value {
-    let mut pieces: Vec<serde_json::Value> = game
-        .pieces()
-        .iter()
-        .map(|(&key, p)| {
-            let (col, row) = unsq(key);
-            let mut v = piece_json(p);
-            v["col"] = serde_json::json!(col);
-            v["row"] = serde_json::json!(row);
-            v
-        })
-        .collect();
-    pieces.sort_by_key(|v| (v["row"].as_u64().unwrap_or(0), v["col"].as_u64().unwrap_or(0)));
-
-    let legal: Vec<serde_json::Value> = game.legal_moves().iter().map(move_json).collect();
-    let history: Vec<serde_json::Value> = game.history().iter().map(move_json).collect();
-
-    let (winner, draw_reason) = match game.outcome() {
-        GameOutcome::Win(p) => (Some(p.as_str()), None),
-        GameOutcome::Draw { reason } => (None, Some(reason)),
-        GameOutcome::Ongoing => (None, None),
+    use crate::bindings::exports::jungle::arena::game::{
+        Animal as WitAnimal, Guest, Level, Metadata, Phase, PlyMove, Side as WitSide, Snapshot,
     };
+    use crate::board::SQUARE_COUNT;
+    use crate::game::{Game, Reason, Status};
+    use crate::piece::{Animal, Piece, Side};
 
-    serde_json::json!({
-        "pieces": pieces,
-        "currentSide": game.current_side().as_str(),
-        "humanPlayer": game.human_player.as_str(),
-        "aiPlayer": game.ai_player.as_str(),
-        "humanFirst": game.human_first,
-        "isGameOver": game.is_game_over,
-        "winner": winner,
-        "drawReason": draw_reason,
-        "plyCount": game.ply_count(),
-        "history": history,
-        "legalMoves": legal,
-    })
-}
+    struct Component;
 
-#[cfg(target_arch = "wasm32")]
-#[wasm_bindgen]
-pub struct JungleEngine {
-    game: Game,
-}
-
-#[cfg(target_arch = "wasm32")]
-#[wasm_bindgen]
-impl JungleEngine {
-    #[wasm_bindgen(constructor)]
-    pub fn new(human_first: bool) -> JungleEngine {
-        JungleEngine {
-            game: Game::new(human_first),
-        }
+    #[derive(Clone, Copy)]
+    struct InitState {
+        difficulty: Level,
+        seed: u32,
     }
 
-    /// Full state as a JSON string.
-    #[wasm_bindgen(js_name = state)]
-    pub fn state(&self) -> String {
-        state_json(&self.game).to_string()
+    thread_local! {
+        /// Written exactly once per `init` call (per match); read by `choose-move`
+        /// and `render`. Absent when the host calls us without `init` — handled
+        /// with sensible defaults so `info`/`render` never trap.
+        static INIT: RefCell<Option<InitState>> = const { RefCell::new(None) };
     }
 
-    /// Legal moves for the side to move as a JSON array.
-    #[wasm_bindgen(js_name = legalMoves)]
-    pub fn legal_moves(&self) -> String {
-        let moves: Vec<serde_json::Value> =
-            self.game.legal_moves().iter().map(move_json).collect();
-        serde_json::Value::Array(moves).to_string()
+    fn init_state() -> Option<InitState> {
+        INIT.with(|s| *s.borrow())
     }
 
-    /// Attempt to make a move for the side to move.
-    /// Returns the new state JSON, or `null` if the move was illegal.
-    #[wasm_bindgen(js_name = makeMove)]
-    pub fn make_move(&mut self, from_col: u8, from_row: u8, to_col: u8, to_row: u8) -> Option<String> {
-        let m = parse_move(from_col, from_row, to_col, to_row);
-        if self.game.make_move(&m) {
-            Some(state_json(&self.game).to_string())
-        } else {
-            None
-        }
-    }
-
-    /// Compute and apply the AI move. Returns JSON:
-    /// `{"move": {...} | null, "state": {...}}`.
-    /// `move` is null when the game is over or the AI has no legal move.
-    #[wasm_bindgen(js_name = aiMove)]
-    pub fn ai_move(&mut self, difficulty: &str) -> String {
-        if self.game.is_game_over {
-            return serde_json::json!({ "move": serde_json::Value::Null, "state": state_json(&self.game) })
-                .to_string();
-        }
-        // The side to move may be either player (AI vs AI), so build the
-        // engine for the current side rather than a fixed `ai_player`.
-        let side = self.game.current_side();
-        let mut ai = AiEngine::new(side, 4, 1000.0);
-        if let Err(_) = ai.set_difficulty(difficulty) {
-            // Unknown difficulty: fall back to medium.
-            let _ = ai.set_difficulty("medium");
-        }
-        let pieces = self.game.pieces().clone();
-        let chosen = ai.get_best_move(&pieces, None);
-        let applied = match chosen {
-            Some(m) => {
-                // get_best_move was handed a clone; apply through the public
-                // path so legality/draw bookkeeping stay consistent.
-                self.game.make_move(&m)
-            }
-            None => false,
+    fn piece_from_wit(p: &crate::bindings::exports::jungle::arena::game::Piece) -> Option<Piece> {
+        let owner = match p.owner {
+            WitSide::Red => Side::Red,
+            WitSide::Blue => Side::Blue,
         };
-        let applied_move = if applied { chosen } else { None };
-        if applied_move.is_none() && !self.game.is_game_over {
-            // Side to move has no legal move but the rules engine hasn't
-            // flagged it (shouldn't happen) — force the loss.
-            self.game.force_no_moves_loss();
+        let kind = match p.kind {
+            WitAnimal::Rat => Animal::Rat,
+            WitAnimal::Cat => Animal::Cat,
+            WitAnimal::Dog => Animal::Dog,
+            WitAnimal::Wolf => Animal::Wolf,
+            WitAnimal::Leopard => Animal::Leopard,
+            WitAnimal::Tiger => Animal::Tiger,
+            WitAnimal::Lion => Animal::Lion,
+            WitAnimal::Elephant => Animal::Elephant,
+        };
+        Some(Piece::new(owner, kind))
+    }
+
+    fn side_from_wit(s: WitSide) -> Side {
+        match s {
+            WitSide::Red => Side::Red,
+            WitSide::Blue => Side::Blue,
         }
-        serde_json::json!({
-            "move": applied_move.map(|m| move_json(&m)).unwrap_or(serde_json::Value::Null),
-            "state": state_json(&self.game),
-        })
-        .to_string()
     }
 
-    /// Start a new game. `human_first` controls who moves first.
-    #[wasm_bindgen(js_name = reset)]
-    pub fn reset(&mut self, human_first: bool) {
-        self.game = Game::new(human_first);
+    fn status_from_wit(s: Phase) -> Status {
+        match s {
+            Phase::Playing => Status::Playing,
+            Phase::Won => Status::Won,
+            Phase::Drawn => Status::Drawn,
+            Phase::Forfeited => Status::Forfeited,
+        }
     }
+
+    /// Best-effort reverse mapping for the `reason` string the host gives us.
+    /// Unknown values degrade to `Reason::None`, which only affects nothing the
+    /// rules engine consumes — the Arena re-derives terminal state from its own
+    /// snapshot, we only use `reason` for reporting symmetry.
+    fn reason_from_str(s: &str) -> Reason {
+        match s {
+            "den" => Reason::Den,
+            "elimination" => Reason::Elimination,
+            "immobilization" => Reason::Immobilization,
+            "repetition" => Reason::Repetition,
+            "no-capture" => Reason::NoCapture,
+            "timeout" => Reason::Timeout,
+            "trap" => Reason::Trap,
+            "invalid-move" => Reason::InvalidMove,
+            _ => Reason::None,
+        }
+    }
+
+    /// Decode the host snapshot into our own snapshot type.
+    ///
+    /// The board list in WIT is always 63 entries for a well-formed snapshot; we
+    /// tolerate any length by truncating/padding so a buggy host can never drive
+    /// us into out-of-bounds memory (the match simply becomes garbage-but-safe).
+    fn snapshot_to_game(state: &Snapshot) -> Game {
+        let mut board = [None; SQUARE_COUNT];
+        for (i, slot) in state.board.iter().take(SQUARE_COUNT).enumerate() {
+            board[i] = slot.as_ref().and_then(piece_from_wit);
+        }
+        let history: Vec<(u8, u8)> = state.history.iter().map(|m| (m.src, m.dst)).collect();
+        Game::from_snapshot(
+            board,
+            side_from_wit(state.first_side),
+            side_from_wit(state.to_play),
+            state.rev as u64,
+            state.no_capture_plies,
+            &history,
+            status_from_wit(state.status),
+            state.winner.map(side_from_wit),
+            reason_from_str(&state.reason),
+        )
+    }
+
+    fn difficulty_cap(level: Level) -> u64 {
+        match level {
+            Level::Easy => crate::engine::EASY_NODE_BUDGET,
+            Level::Medium => crate::engine::MEDIUM_NODE_BUDGET,
+            Level::Hard => crate::engine::HARD_NODE_BUDGET,
+        }
+    }
+
+    impl Guest for Component {
+        fn info() -> Metadata {
+            Metadata {
+                title: crate::identity::title(),
+                game_version: crate::identity::VERSION.to_string(),
+                model: crate::identity::MODEL.to_string(),
+                code_agent: crate::identity::CODE_AGENT.to_string(),
+                model_platform: crate::identity::MODEL_PLATFORM.to_string(),
+                github_url: crate::identity::GITHUB_URL.to_string(),
+                engine_version: crate::identity::ENGINE_VERSION.to_string(),
+                runtime: crate::identity::RUNTIME.to_string(),
+                rules_id: crate::identity::RULES_ID.to_string(),
+                rules_digest: crate::identity::RULES_DIGEST.to_string(),
+            }
+        }
+
+        fn init(config: crate::bindings::exports::jungle::arena::game::Settings) {
+            INIT.with(|cell| {
+                let _ = config.seat; // seat is informational; choose-move infers the side from the snapshot.
+                *cell.borrow_mut() = Some(InitState {
+                    difficulty: config.difficulty,
+                    seed: config.seed,
+                });
+            });
+        }
+
+        fn choose_move(state: Snapshot, legal: Vec<PlyMove>, node_budget: u32) -> u32 {
+            if legal.is_empty() {
+                return 0;
+            }
+            let init = init_state();
+            // Arena guarantees init() ran, but never trap if it didn't.
+            let (difficulty, seed) = match init {
+                Some(s) => (s.difficulty, s.seed),
+                None => (Level::Medium, 0x5EED_5EED),
+            };
+            let budget = (node_budget as u64).min(difficulty_cap(difficulty)) as u32;
+
+            let game = snapshot_to_game(&state);
+            if game.is_terminal() {
+                return 0;
+            }
+            let counts = game.position_counts();
+            let chosen =
+                crate::engine::search_best_move(game.board(), game.to_play(), &counts, seed, budget);
+
+            // Map the chosen move back onto the *caller-provided* legal list so
+            // the returned index is always meaningful to the Arena, even if its
+            // move generation ever diverged from ours.
+            if let Some(mv) = chosen {
+                let (from, to) = (mv.from, mv.to);
+                for (i, ply) in legal.iter().enumerate() {
+                    if ply.src == from && ply.dst == to {
+                        return i as u32;
+                    }
+                }
+            }
+            0
+        }
+
+        fn render(state: Snapshot, flipped: bool, progress: u16) {
+            let mut board = [None; SQUARE_COUNT];
+            for (i, slot) in state.board.iter().take(SQUARE_COUNT).enumerate() {
+                board[i] = slot.as_ref().and_then(piece_from_wit);
+            }
+            let last_move = state.history.last().map(|m| (m.src, m.dst));
+            let rgba = crate::render::render_frame(&board, flipped, progress.min(1000), last_move);
+            crate::bindings::jungle::arena::display::present(
+                crate::render::WIDTH as u16,
+                crate::render::HEIGHT as u16,
+                &rgba,
+            );
+        }
+    }
+
+    crate::bindings::export!(Component with_types_in crate::bindings);
 }
-
-#[cfg(not(target_arch = "wasm32"))]
-#[allow(dead_code)]
-pub use game::Game as NativeGame;

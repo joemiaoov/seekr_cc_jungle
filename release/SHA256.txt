@@ -1,0 +1,2 @@
+5a892fb3ba04b26effe1ceac22691dfca48bb3402ca0a0739407c7e3ab1ba305  index.html
+59456fac585332326bb498ab423675f6ce3bc90fe4aa4337db1508de3cc31e04  seekr-inkling-2-small-claudecode-seekr-1.0.0.wasm

@@ -1,244 +1,162 @@
-//! Board module for Jungle (Dou Shou Qi).
-//! Mirrors `src/game/board.py`.
+//! Board geometry for the 7×9 `desktop-jungle-v2` profile.
+//!
+//! Square index: `row * 7 + col`, `row` 0 = top edge (blue home), `row` 8 =
+//! bottom edge (red home), `col` 0 = left. Water squares (two-row ponds on
+//! each side of the central column pair) are rows 3–5, cols 1–2 and 4–5.
+//! Dens and traps come straight from the pinned profile.
 
-use crate::piece::{sq, Player, PieceType};
+use crate::piece::Side;
 
-pub const BOARD_WIDTH: u8 = 7;
-pub const BOARD_HEIGHT: u8 = 9;
-pub const BOARD_COLS: u8 = BOARD_WIDTH;
-pub const BOARD_ROWS: u8 = BOARD_HEIGHT;
+pub const BOARD_WIDTH: usize = 7;
+pub const BOARD_HEIGHT: usize = 9;
+pub const SQUARE_COUNT: usize = 63;
 
-/// Trap squares owned by each player (the traps guarding that player's den).
-pub const TOP_TRAPS: [(u8, u8); 3] = [(3, 9), (5, 9), (4, 8)];
-pub const BOTTOM_TRAPS: [(u8, u8); 3] = [(3, 1), (5, 1), (4, 2)];
-pub const TOP_DEN: (u8, u8) = (4, 9);
-pub const BOTTOM_DEN: (u8, u8) = (4, 1);
+/// Water squares per the `desktop-jungle-v2` profile.
+pub const WATER: [u8; 12] = [22, 23, 25, 26, 29, 30, 32, 33, 36, 37, 39, 40];
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Terrain {
-    Land,
-    River,
-    Trap,
-    Den,
-}
-
-/// Flat lookup: terrain[row][col], 1-indexed with a 1-wide LAND border so the
-/// hot paths never bounds-check the interior. Border cells are Land and never
-/// queried through the public API without validation.
-const FLAT_TERRAIN: [[Terrain; 8]; 10] = build_flat_terrain();
-
-const fn build_flat_terrain() -> [[Terrain; 8]; 10] {
-    let mut grid = [[Terrain::Land; 8]; 10];
-    let mut row = 4;
-    while row <= 6 {
-        let mut col = 2;
-        while col <= 3 {
-            grid[row][col] = Terrain::River;
-            col += 1;
-        }
-        col = 5;
-        while col <= 6 {
-            grid[row][col] = Terrain::River;
-            col += 1;
-        }
-        row += 1;
-    }
-    // Traps
-    grid[9][3] = Terrain::Trap;
-    grid[9][5] = Terrain::Trap;
-    grid[8][4] = Terrain::Trap;
-    grid[1][3] = Terrain::Trap;
-    grid[1][5] = Terrain::Trap;
-    grid[2][4] = Terrain::Trap;
-    // Dens
-    grid[9][4] = Terrain::Den;
-    grid[1][4] = Terrain::Den;
-    grid
-}
-
-/// Orthogonal neighbour offsets in (dc, dr).
-pub const ORTHO_DELTAS: [(i8, i8); 4] = [(0, 1), (0, -1), (1, 0), (-1, 0)];
+/// Den squares per side.
+pub const RED_DEN: u8 = 59;
+pub const BLUE_DEN: u8 = 3;
+pub const RED_TRAPS: [u8; 3] = [52, 58, 60];
+pub const BLUE_TRAPS: [u8; 3] = [2, 4, 10];
 
 #[inline]
-pub fn in_bounds(col: i32, row: i32) -> bool {
-    col >= 1 && col <= BOARD_WIDTH as i32 && row >= 1 && row <= BOARD_HEIGHT as i32
+fn sq(x: u8, y: u8) -> u8 {
+    y * 7 + x
 }
 
 #[inline]
-pub fn terrain_at(col: u8, row: u8) -> Terrain {
-    FLAT_TERRAIN[row as usize][col as usize]
+pub fn col_of(idx: u8) -> u8 {
+    idx % 7
 }
 
 #[inline]
-pub fn is_river(col: u8, row: u8) -> bool {
-    terrain_at(col, row) == Terrain::River
+pub fn row_of(idx: u8) -> u8 {
+    idx / 7
 }
 
 #[inline]
-pub fn is_trap(col: u8, row: u8) -> bool {
-    terrain_at(col, row) == Terrain::Trap
+pub fn in_bounds(x: i32, y: i32) -> bool {
+    (0..BOARD_WIDTH as i32).contains(&x) && (0..BOARD_HEIGHT as i32).contains(&y)
 }
 
 #[inline]
-pub fn is_den(col: u8, row: u8) -> bool {
-    terrain_at(col, row) == Terrain::Den
+pub fn is_water_idx(idx: u8) -> bool {
+    WATER.contains(&idx)
 }
 
-/// Returns 'top' / 'bottom' if (col, row) is that side's trap, else None.
-pub fn trap_owner(col: u8, row: u8) -> Option<&'static str> {
-    if TOP_TRAPS.contains(&(col, row)) {
-        return Some("top");
-    }
-    if BOTTOM_TRAPS.contains(&(col, row)) {
-        return Some("bottom");
-    }
-    None
-}
-
-/// The den belonging to `player` ('top' or 'bottom').
-pub fn den_of(player: &str) -> (u8, u8) {
-    if player == "top" {
-        TOP_DEN
+#[inline]
+pub fn owner_of_trap(idx: u8) -> Option<Side> {
+    if RED_TRAPS.contains(&idx) {
+        Some(Side::Red)
+    } else if BLUE_TRAPS.contains(&idx) {
+        Some(Side::Blue)
     } else {
-        BOTTOM_DEN
+        None
     }
 }
 
-/// The den `player` is trying to reach.
-pub fn enemy_den_of(player: Player) -> (u8, u8) {
-    match player {
-        Player::Top => BOTTOM_DEN,
-        Player::Bottom => TOP_DEN,
+/// The den owned by `side` (where its own pieces may not enter).
+#[inline]
+pub fn own_den(side: Side) -> u8 {
+    match side {
+        Side::Red => RED_DEN,
+        Side::Blue => BLUE_DEN,
     }
 }
 
-/// All in-board orthogonally adjacent positions.
-pub fn adjacent_positions(col: u8, row: u8) -> Vec<(u8, u8)> {
-    let mut out = Vec::with_capacity(4);
-    for (dc, dr) in ORTHO_DELTAS {
-        let c = col as i32 + dc as i32;
-        let r = row as i32 + dr as i32;
-        if in_bounds(c, r) {
-            out.push((c as u8, r as u8));
+/// The den `side` is trying to enter.
+#[inline]
+pub fn enemy_den(side: Side) -> u8 {
+    match side {
+        Side::Red => BLUE_DEN,
+        Side::Blue => RED_DEN,
+    }
+}
+
+/// Orthogonal neighbours that exist on the board.
+pub fn adjacent(idx: u8) -> [Option<u8>; 4] {
+    let x = col_of(idx) as i32;
+    let y = row_of(idx) as i32;
+    let offs = [(0, -1), (0, 1), (-1, 0), (1, 0)];
+    let mut out = [None; 4];
+    for (i, (dx, dy)) in offs.into_iter().enumerate() {
+        let (nx, ny) = (x + dx, y + dy);
+        if in_bounds(nx, ny) {
+            out[i] = Some(sq(nx as u8, ny as u8));
         }
     }
     out
 }
 
-fn jump_targets(col: u8, row: u8, directions: &[(i32, i32)], max_span: u8) -> Vec<(u8, u8)> {
-    let mut targets = Vec::new();
-    if is_river(col, row) {
-        return targets;
+/// The squares strictly between `from` and `to` on a straight line.
+/// Caller guarantees straightness and non-equality.
+pub fn squares_between(from: u8, to: u8) -> Vec<u8> {
+    let (x0, y0) = (col_of(from) as i32, row_of(from) as i32);
+    let (x1, y1) = (col_of(to) as i32, row_of(to) as i32);
+    let dx = (x1 - x0).signum();
+    let dy = (y1 - y0).signum();
+    debug_assert!(dx == 0 || dy == 0, "squares_between: not a straight line");
+    let mut out = Vec::with_capacity(6);
+    let (mut x, mut y) = (x0 + dx, y0 + dy);
+    while (x, y) != (x1, y1) {
+        out.push(sq(x as u8, y as u8));
+        x += dx;
+        y += dy;
     }
-    for &(dc, dr) in directions {
-        let mut span: u8 = 0;
-        let mut c = col as i32 + dc;
-        let mut r = row as i32 + dr;
-        let mut crossed_water = false;
-        while in_bounds(c, r) {
-            span += 1;
-            let cu = c as u8;
-            let ru = r as u8;
-            if terrain_at(cu, ru) == Terrain::River {
-                if span > max_span {
-                    break;
+    out
+}
+
+/// Jump landing squares for lions and tigers.
+///
+/// Both animals leap along a straight line over a contiguous run of water
+/// and land on the first non-water square beyond the run. Lions may cross a
+/// run of exactly 2 or exactly 3 water squares (the 2-square pond jump and
+/// the 3-square river jump); tigers only the 2-square run. Any animal may
+/// hold up the jump: a rat standing on any traversed water square blocks it
+/// (rats are the only animals allowed on water, so this is the only blocker
+/// that can occur — but the check lives in rules.rs, not here).
+pub fn jump_landings(idx: u8, kind: JumpKind) -> Vec<u8> {
+    let x = col_of(idx) as i32;
+    let y = row_of(idx) as i32;
+    let mut out = Vec::new();
+    if is_water_idx(idx) {
+        return out; // Jumps start from land.
+    }
+    let allowed: &[usize] = match kind {
+        JumpKind::Lion => &[2, 3],
+        JumpKind::Tiger => &[2],
+    };
+    for (dx, dy) in [(0i32, 1i32), (0, -1), (1, 0), (-1, 0)] {
+        let (mut nx, mut ny) = (x + dx, y + dy);
+        let mut run = 0usize;
+        loop {
+            if !in_bounds(nx, ny) {
+                break;
+            }
+            let sq_ = sq(nx as u8, ny as u8);
+            if is_water_idx(sq_) {
+                run += 1;
+                if run > 3 {
+                    break; // Longer than any allowed jump.
                 }
-                crossed_water = true;
-                c += dc;
-                r += dr;
+                nx += dx;
+                ny += dy;
                 continue;
             }
-            if crossed_water && span <= max_span {
-                targets.push((cu, ru));
+            if allowed.contains(&run) {
+                out.push(sq_);
             }
             break;
         }
     }
-    targets
-}
-
-/// Lion jumps: both the 4-row river gap and the 3-column river gap, in any
-/// straight line (the spec: "horizontal" = 4 rows, "vertical" = 3 cols).
-pub fn lion_jump_positions(col: u8, row: u8) -> Vec<(u8, u8)> {
-    jump_targets(col, row, &[(1, 0), (-1, 0), (0, 1), (0, -1)], 4)
-}
-
-/// Tiger jumps: the 3-column river gap only — the spec's "vertical" jump.
-/// The tiger may not make the lion's 4-row river jump.
-pub fn tiger_jump_positions(col: u8, row: u8) -> Vec<(u8, u8)> {
-    jump_targets(col, row, &[(1, 0), (-1, 0)], 4)
-}
-
-/// Jump destinations for a piece type, if any.
-pub fn jump_positions(piece_type: PieceType, col: u8, row: u8) -> Vec<(u8, u8)> {
-    match piece_type {
-        PieceType::Lion => lion_jump_positions(col, row),
-        PieceType::Tiger => tiger_jump_positions(col, row),
-        _ => Vec::new(),
-    }
-}
-
-/// Positions strictly between two points in a straight line (jump blocking).
-pub fn positions_between(
-    from_col: u8,
-    from_row: u8,
-    to_col: u8,
-    to_row: u8,
-) -> Vec<(u8, u8)> {
-    let mut positions = Vec::new();
-    if from_col == to_col {
-        let step: i32 = if to_row > from_row { 1 } else { -1 };
-        let mut r = from_row as i32 + step;
-        while r != to_row as i32 {
-            positions.push((from_col, r as u8));
-            r += step;
-        }
-    } else if from_row == to_row {
-        let step: i32 = if to_col > from_col { 1 } else { -1 };
-        let mut c = from_col as i32 + step;
-        while c != to_col as i32 {
-            positions.push((c as u8, from_row));
-            c += step;
-        }
-    }
-    positions
-}
-
-/// Human-readable board, mirrors Board.__str__.
-#[allow(dead_code)]
-pub fn render_board(pieces: &[(u8, u8, crate::piece::Piece)]) -> String {
-    let mut map = std::collections::HashMap::new();
-    for &(c, r, p) in pieces {
-        map.insert((c, r), p);
-    }
-    let mut out = String::new();
-    out.push_str("   1 2 3 4 5 6 7\n");
-    for row in (1..=BOARD_HEIGHT).rev() {
-        out.push_str(&format!("{row} "));
-        for col in 1..=BOARD_WIDTH {
-            if let Some(p) = map.get(&(col, row)) {
-                out.push_str(&p.symbol());
-            } else {
-                match terrain_at(col, row) {
-                    Terrain::River => out.push('~'),
-                    Terrain::Trap => out.push('X'),
-                    Terrain::Den => out.push('@'),
-                    Terrain::Land => out.push('.'),
-                }
-            }
-            out.push(' ');
-        }
-        out.push('\n');
-    }
     out
 }
 
-/// Board size in square-index units (used by the state encoder).
-pub const SQUARE_COUNT: usize = 16 * 16;
-
-/// Compact index for (col, row) — re-exported for the engine.
-pub fn square_index(col: u8, row: u8) -> usize {
-    sq(col, row)
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum JumpKind {
+    Lion,
+    Tiger,
 }
 
 #[cfg(test)]
@@ -246,51 +164,49 @@ mod tests {
     use super::*;
 
     #[test]
-    fn terrain_layout() {
-        assert_eq!(terrain_at(2, 4), Terrain::River);
-        assert_eq!(terrain_at(6, 6), Terrain::River);
-        assert_eq!(terrain_at(4, 4), Terrain::Land);
-        assert_eq!(terrain_at(4, 1), Terrain::Den);
-        assert_eq!(terrain_at(4, 9), Terrain::Den);
-        assert_eq!(terrain_at(3, 1), Terrain::Trap);
-        assert_eq!(terrain_at(4, 8), Terrain::Trap);
+    fn water_matches_profile() {
+        for cell in WATER {
+            assert!(is_water_idx(cell), "cell {cell} should be water");
+        }
+        assert_eq!(WATER.len(), 12);
+        // No overlap with dens or traps.
+        for cell in WATER {
+            assert_ne!(cell, RED_DEN);
+            assert_ne!(cell, BLUE_DEN);
+            assert!(owner_of_trap(cell).is_none());
+        }
     }
 
     #[test]
-    fn lion_jumps_over_river_horizontally() {
-        // Lion at (1,5) jumps over river to (4,5)? No: lion starts on land,
-        // river spans cols 2-3 and 5-6 on rows 4-6, so from (1,5) it jumps to (4,5).
-        let targets = lion_jump_positions(1, 5);
-        assert!(targets.contains(&(4, 5)));
+    fn lion_jumps_two_and_three_water() {
+        // Horizontal across the left pond (row 4): 21 -> 24 is a 2-water jump.
+        let l = jump_landings(21, JumpKind::Lion);
+        assert!(l.contains(&24), "lion 21 -> 24, got {l:?}");
+        // Vertical over the left river (col 1..=2): 15 -> 43 is a 3-water jump.
+        let l = jump_landings(15, JumpKind::Lion);
+        assert!(l.contains(&43), "lion 15 -> 43, got {l:?}");
+        // 21 -> 24 the other direction and from the other side.
+        let l = jump_landings(24, JumpKind::Lion);
+        assert!(l.contains(&21));
     }
 
     #[test]
-    fn lion_jumps_vertically() {
-        // Lion at (2,3) jumps down over river (rows 4..6) to (2,7).
-        let targets = lion_jump_positions(2, 3);
-        assert!(targets.contains(&(2, 7)));
+    fn tiger_jumps_only_two_water() {
+        let t = jump_landings(21, JumpKind::Tiger);
+        assert!(t.contains(&24));
+        let t = jump_landings(15, JumpKind::Tiger);
+        assert!(
+            t.is_empty(),
+            "tiger may not jump the 3-water river, got {t:?}"
+        );
     }
 
     #[test]
-    fn tiger_jumps_only_the_three_col_gap() {
-        // Tiger may jump the 3-column gap: (1,5) <-> (4,5) across cols 2-3,
-        // and mirrors on the right pond (7,5) <-> (4,5) across cols 5-6.
-        assert!(tiger_jump_positions(1, 5).contains(&(4, 5)));
-        assert!(tiger_jump_positions(4, 5).contains(&(1, 5)));
-        assert!(tiger_jump_positions(7, 5).contains(&(4, 5)));
-        assert!(tiger_jump_positions(4, 5).contains(&(7, 5)));
-        // ...but not the 4-row gap across rows 4..6.
-        assert!(tiger_jump_positions(2, 3).is_empty());
-        assert!(tiger_jump_positions(2, 7).is_empty());
-        // The lion keeps both jumps.
-        assert!(lion_jump_positions(2, 3).contains(&(2, 7)));
-        assert!(lion_jump_positions(1, 5).contains(&(4, 5)));
-    }
-
-    #[test]
-    fn positions_between_works() {
-        assert_eq!(positions_between(2, 3, 2, 7), vec![(2, 4), (2, 5), (2, 6)]);
-        assert_eq!(positions_between(1, 5, 4, 5), vec![(2, 5), (3, 5)]);
-        assert_eq!(positions_between(1, 1, 1, 2), Vec::<(u8, u8)>::new());
+    fn lion_jump_over_four_water_is_rejected() {
+        // No 4-water jump exists on this board; verify no landing across
+        // anything wider than 3.
+        // Cell 14 (row 2) straight down: 14 -> (not 42, that's 4 water).
+        let l = jump_landings(14, JumpKind::Lion);
+        assert!(!l.contains(&42), "lion may not jump 4 water squares");
     }
 }

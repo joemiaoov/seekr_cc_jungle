@@ -11,3 +11,4 @@ release/*.json
 release/*.log
 jungle_config.json
 seekr_jungle.spec
+tools/fixture-opponent/target/

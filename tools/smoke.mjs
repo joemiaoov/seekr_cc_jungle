@@ -2,11 +2,12 @@
 // Headless-Chrome smoke test for the built release.
 //
 // Phase A: serves ./release over http://127.0.0.1 and checks the full game flow.
-// Phase B: loads release/jungle-standalone.html via file:// and checks boot/render.
+// Phase B: loads release/index.html via file:// and checks boot/render + Arena download.
 //
 // Usage: node tools/smoke.mjs   (requires Google Chrome installed)
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { join, extname, normalize } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import puppeteer from 'puppeteer-core';
@@ -188,11 +189,11 @@ async function run() {
       await page.close();
     }
 
-    // ── Phase B: file:// standalone build ─────────────────────────────────
-    console.log('\nPhase B — file:// jungle-standalone.html');
+    // ── Phase B: file:// release/index.html ─────────────────────────────────
+    console.log('\nPhase B — file:// release/index.html');
     {
       const page = await newPage(browser, 'file', errors);
-      const url = pathToFileURL(join(RELEASE, 'jungle-standalone.html')).href;
+      const url = pathToFileURL(join(RELEASE, 'index.html')).href;
       await page.goto(url, { waitUntil: 'load', timeout: 30000 });
       await waitReady(page);
       check('standalone reaches ready state', true);
@@ -213,6 +214,63 @@ async function run() {
         { timeout: 20000 },
       );
       check('standalone AI replied to a human move', true);
+
+      // Undo drops the AI reply and the human move (back to ply 0).
+      await page.click('#btnUndo');
+      await page.waitForFunction(
+        () => window.__jungleDebug.getState().history.length === 0,
+        { timeout: 10000 },
+      );
+      check('undo restores the opening position', true);
+
+      // Loading overlay finished (and was removed from the DOM after fading out).
+      const overlayDone = await page.evaluate(() => {
+        const el = document.getElementById('loadingOverlay');
+        return !el || el.classList.contains('done');
+      });
+      check('loading overlay finished', overlayDone);
+
+      // Arena download: the button must save bytes whose SHA-256 equals the release file.
+      const releaseBytes = await readFile(join(RELEASE, 'seekr-inkling-2-small-claudecode-seekr-1.0.0.wasm'));
+      const expectedHash = createHash('sha256').update(releaseBytes).digest('hex');
+      const embedded = await page.evaluate(() => {
+        const b64 = window.__JUNGLE_ARENA_WASM_BASE64 || '';
+        const bin = atob(b64);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+        return { len: bytes.length, sha: window.__JUNGLE_ARENA_SHA256 || '' };
+      });
+      check('arena payload embedded with size and sha256', embedded.len === releaseBytes.length && embedded.sha === expectedHash,
+        `len=${embedded.len} vs ${releaseBytes.length}, sha=${embedded.sha.slice(0, 12)} vs ${expectedHash.slice(0, 12)}`);
+      const arenaName = await page.$eval('#arenaFileName', (el) => el.textContent.trim());
+      const arenaHashShown = await page.$eval('#arenaSha256', (el) => el.textContent.trim());
+      check('arena modal shows filename and SHA-256', arenaName === 'seekr-inkling-2-small-claudecode-seekr-1.0.0.wasm' && arenaHashShown === expectedHash,
+        `name=${arenaName} sha=${arenaHashShown.slice(0, 16)}`);
+
+      // Open the Arena modal and trigger the download; capture the blob via the download event.
+      await page.click('#btnArena');
+      const download = await Promise.all([
+        page.waitForFunction(() => !document.getElementById('arenaModal').classList.contains('hidden'), { timeout: 5000 })
+          .then(() => true).catch(() => false),
+      ]);
+      check('arena modal opens', download[0] === true);
+      const dl = await page.evaluate(async () => {
+        const btn = document.getElementById('btnArenaDownload');
+        const origClick = HTMLAnchorElement.prototype.click;
+        let captured = null;
+        HTMLAnchorElement.prototype.click = function () {
+          captured = this.href;
+        };
+        btn.click();
+        HTMLAnchorElement.prototype.click = origClick;
+        if (!captured || !captured.startsWith('blob:')) return { ok: false, reason: 'no blob url' };
+        const buf = await (await fetch(captured)).arrayBuffer();
+        const hash = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', buf)))
+          .map((b) => b.toString(16).padStart(2, '0')).join('');
+        return { ok: true, len: buf.byteLength, hash };
+      });
+      check('arena download bytes match the release .wasm', dl.ok && dl.len === releaseBytes.length && dl.hash === expectedHash,
+        JSON.stringify(dl));
 
       await page.close();
     }

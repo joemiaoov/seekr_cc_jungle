@@ -14,8 +14,10 @@
     <span class="app-title">Jungle <span class="app-subtitle">鬥獸棋 · DOU SHOU QI</span></span>
     <span class="spacer"></span>
     <button class="tool-btn" id="btnNewGame" type="button">New Game<span class="kbd">Ctrl+N</span></button>
+    <button class="tool-btn" id="btnUndo" type="button">Undo<span class="kbd">Ctrl+Z</span></button>
     <button class="tool-btn" id="btnFlip" type="button">Flip Board<span class="kbd">Ctrl+F</span></button>
     <button class="tool-btn" id="btnRules" type="button">Rules</button>
+    <button class="tool-btn" id="btnArena" type="button">Arena ↓</button>
     <button class="tool-btn" id="btnAbout" type="button">About</button>
   </header>
 
@@ -48,7 +50,10 @@
       </section>
 
       <section class="card" aria-label="Controls">
-        <button class="btn-primary" id="btnNewGame2" type="button">New Game</button>
+        <div class="btn-row">
+          <button class="btn-primary" id="btnNewGame2" type="button">New Game</button>
+          <button class="btn-secondary" id="btnUndo2" type="button">Undo</button>
+        </div>
 
         <div class="ctl-row">
           <div class="ctl-caption">First move</div>
@@ -82,6 +87,18 @@
     </aside>
   </main>
 
+  <!-- Loading overlay -->
+  <div class="loading-overlay" id="loadingOverlay" role="status" aria-live="polite" aria-label="Loading">
+    <div class="loading-card">
+      <div class="loading-mark" aria-hidden="true">🐯</div>
+      <div class="loading-title">Jungle · 鬥獸棋</div>
+      <div class="loading-identity">seekr-inkling-2-small · ClaudeCode · Seekr</div>
+      <div class="loading-bar" aria-hidden="true"><span></span></div>
+      <div class="loading-status" id="loadingStatus">Loading engine…</div>
+      <a class="loading-link" href="https://github.com/joemiaoov/seekr_cc_jungle" target="_blank" rel="noopener noreferrer">github.com/joemiaoov/seekr_cc_jungle</a>
+    </div>
+  </div>
+
   <footer class="statusbar" id="statusbar">
     <span class="dot" aria-hidden="true"></span>
     <span id="statusText">Loading…</span>
@@ -92,51 +109,65 @@
     <div class="modal">
       <div class="modal-title" id="rulesTitle">Jungle (Dou Shou Qi) Rules</div>
       <div class="modal-body">
-        <h3>Objective</h3>
-        <p>Move a piece into the enemy den, or capture every enemy piece. If you have no legal move, you lose.</p>
-
-        <h3>Piece Rankings</h3>
-        <p>Higher ranks capture lower ranks (equal ranks capture each other):</p>
-        <table>
-          <thead><tr><th>Piece</th><th>Rank</th><th>Glyph</th></tr></thead>
-          <tbody>
-            <tr><td>Elephant</td><td>8</td><td>🐘</td></tr>
-            <tr><td>Lion</td><td>7</td><td>🦁</td></tr>
-            <tr><td>Tiger</td><td>6</td><td>🐯</td></tr>
-            <tr><td>Leopard</td><td>5</td><td>🐆</td></tr>
-            <tr><td>Wolf</td><td>4</td><td>🐺</td></tr>
-            <tr><td>Dog</td><td>3</td><td>🐶</td></tr>
-            <tr><td>Cat</td><td>2</td><td>🐱</td></tr>
-            <tr><td>Rat</td><td>1</td><td>🐭</td></tr>
-          </tbody>
-        </table>
-
-        <h3>Movement</h3>
+        <h3>How to win</h3>
         <ul>
-          <li>Pieces move one square orthogonally, except lions and tigers.</li>
-          <li>The <strong>lion</strong> may jump a river in either straight line: the 4-row gap (rows 3&ndash;7) and the 3-column gap across a pond (cols 1&ndash;4 or 7&ndash;4), provided no rat is in the river along the path. It lands on the first square past the river.</li>
-          <li>The <strong>tiger</strong> may jump only the 3-column gap across a pond (cols 1&ndash;4 or 7&ndash;4) — never the 4-row gap. Same landing and anti-rat rules.</li>
-          <li>Rats are the only pieces that may enter the river, and they may move freely in the water.</li>
-        </ul>
-
-        <h3>Capture Rules</h3>
-        <ul>
-          <li>A piece may capture an enemy piece of equal or lower rank, with two exceptions:</li>
-          <li>The rat may capture the elephant, but only from land (never from the river, and the elephant can never capture a rat in the river).</li>
-          <li>A rat in the river can only be captured by another rat in the river.</li>
-          <li>Lions and tigers may capture across the river with a jump (same restrictions as their movement: the tiger only across the 3-column gap).</li>
-        </ul>
-
-        <h3>Special Squares</h3>
-        <ul>
-          <li><strong>Den:</strong> entering the enemy den wins the game. Pieces may not enter their own den.</li>
-          <li><strong>Trap:</strong> any piece standing in an enemy trap is helpless — its effective rank is 0, so any enemy piece can capture it.</li>
+          <li><strong>Den entry.</strong> Move any of your pieces into the enemy den.</li>
+          <li><strong>Elimination.</strong> Capture every enemy piece.</li>
+          <li><strong>No legal moves.</strong> If you cannot move, you lose.</li>
         </ul>
 
         <h3>Draws</h3>
         <ul>
-          <li>Threefold repetition of the same position with the same side to move.</li>
-          <li>The 200-ply move limit is reached.</li>
+          <li><strong>100 plies without a capture</strong> ends the game in a draw.</li>
+          <li>The same position occurring for the <strong>third time</strong> (same side to move) is a draw by repetition.</li>
+        </ul>
+
+        <h3>Piece Rankings</h3>
+        <p>Higher ranks capture lower ranks (equal ranks capture each other). Lowest rank wins against the highest:</p>
+        <table>
+          <thead><tr><th>Piece</th><th>Rank</th><th>Glyph</th></tr></thead>
+          <tbody>
+            <tr><td>Elephant 🐘</td><td>8</td><td>captures everything except the rat</td></tr>
+            <tr><td>Lion 🦁</td><td>7</td><td>jumps 2–3 water squares in a straight line</td></tr>
+            <tr><td>Tiger 🐯</td><td>6</td><td>jumps exactly 2 water squares</td></tr>
+            <tr><td>Leopard 🐆</td><td>5</td><td></td></tr>
+            <tr><td>Wolf 🐺</td><td>4</td><td></td></tr>
+            <tr><td>Dog 🐶</td><td>3</td><td></td></tr>
+            <tr><td>Cat 🐱</td><td>2</td><td></td></tr>
+            <tr><td>Rat 🐭</td><td>1</td><td>swims; beats the elephant</td></tr>
+          </tbody>
+        </table>
+
+        <h3>The Rat &amp; the Elephant</h3>
+        <ul>
+          <li>The <strong>rat outranks the elephant</strong>: a rat may capture the elephant.</li>
+          <li>The elephant may <strong>never</strong> capture a rat.</li>
+          <li>A rat in the river may only be captured by another rat in the river.</li>
+        </ul>
+
+        <h3>Rivers &amp; Jumps</h3>
+        <ul>
+          <li>Rats are the <strong>only</strong> pieces that may enter the water, and they may move freely there.</li>
+          <li>The <strong>lion</strong> may jump over a river of 2–3 water squares in a straight line (over the lake or across the river), landing on the first land square past it.</li>
+          <li>The <strong>tiger</strong> may jump over a river of <strong>exactly 2</strong> water squares the same way.</li>
+          <li>A rat anywhere on the jump path blocks the jump.</li>
+          <li>Jumps and ordinary captures may not cross the water/land boundary — a piece never captures across the bank.</li>
+        </ul>
+
+        <h3>Traps &amp; Dens</h3>
+        <ul>
+          <li>Any piece standing on an <strong>enemy trap</strong> counts as <strong>rank 0</strong> — it can be captured by any enemy piece.</li>
+          <li>A trapped piece may still move and capture normally, but an untrapped enemy of any rank may capture it.</li>
+          <li>No piece may enter its <strong>own den</strong>. Entering the <strong>enemy den</strong> wins the game.</li>
+          <li><strong>Combat across the water is impossible</strong>: a piece on land can never capture into the river, and a piece in the river can never capture onto land.</li>
+        </ul>
+
+        <h3>Controls</h3>
+        <ul>
+          <li>Click or tap one of your pieces, then click a highlighted square to move. Gold dots mark legal moves; a capture target glows red.</li>
+          <li>The last move is highlighted on the board.</li>
+          <li><strong>Undo</strong> (Ctrl/Cmd + Z) takes back a full round — your move and the AI's reply. In AI vs AI it stops the game and hands you the move.</li>
+          <li><strong>Flip Board</strong> (Ctrl/Cmd + F) turns the board around. <strong>Sound</strong> toggles audio effects.</li>
         </ul>
       </div>
       <div class="modal-footer">
@@ -150,18 +181,61 @@
     <div class="modal">
       <div class="modal-title" id="aboutTitle">About Jungle</div>
       <div class="modal-body">
-        <p><strong>Jungle · Dou Shou Qi</strong> — the classic Chinese animal chess, reimagined as a fully offline, single-page web application.</p>
-        <ul>
-          <li><strong>Version:</strong> 1.0.0</li>
-          <li><strong>Engine:</strong> Rust compiled to WebAssembly (minimax, alpha-beta pruning, iterative deepening, quiescence search)</li>
-          <li><strong>UI:</strong> Vanilla JavaScript + Canvas 2D — no frameworks, no build step for the runtime</li>
-          <li><strong>Model:</strong> seekr-inkling-2-small</li>
-          <li><strong>Agent:</strong> Claude Code</li>
-          <li><strong>© 2024 Seekr</strong></li>
-        </ul>
+        <p><strong>Jungle · 鬥獸棋 — Dou Shou Qi</strong>, built as a fully offline, single-page web app and as an Arena-compatible WebAssembly component.</p>
+        <dl class="info-grid">
+          <dt>Title</dt><dd>seekr-inkling-2-small · ClaudeCode · Seekr</dd>
+          <dt>Version</dt><dd>1.0.0</dd>
+          <dt>Model</dt><dd>seekr-inkling-2-small</dd>
+          <dt>Code agent</dt><dd>ClaudeCode</dd>
+          <dt>Model platform</dt><dd>Seekr</dd>
+          <dt>Engine</dt><dd>jungle-engine/1.0.0 — Rust compiled to WebAssembly (alpha-beta, iterative deepening, quiescence)</dd>
+          <dt>Runtime</dt><dd>wasm32-unknown-unknown + Component Model</dd>
+          <dt>Rules</dt><dd>desktop-jungle-v2<br /><span class="digest">a457bbc009e975a9eafe5ff1f8fa40ca2548f2a689b121c8c4ed99dd0f3fdc57</span></dd>
+          <dt>Source</dt><dd><a href="https://github.com/joemiaoov/seekr_cc_jungle" target="_blank" rel="noopener noreferrer">github.com/joemiaoov/seekr_cc_jungle</a></dd>
+        </dl>
+        <p class="about-note">Hard mode thinks for one second per move, wall clock. The standalone page and the Arena component run the same rules engine.</p>
+        <button class="btn-arena" id="btnArenaFromAbout" type="button">Download the Arena entrant (.wasm)</button>
       </div>
       <div class="modal-footer">
         <button class="btn-primary" id="closeAbout" type="button" style="width:auto;padding:9px 26px">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Arena download modal -->
+  <div class="modal-overlay" id="arenaModal" role="dialog" aria-modal="true" aria-labelledby="arenaTitle" aria-hidden="true">
+    <div class="modal">
+      <div class="modal-title" id="arenaTitle">Play this engine in the Arena</div>
+      <div class="modal-body">
+        <p>This page and the Arena competitor are the same engine. The download below is the exact <code>.wasm</code> component that ships in the repository release — byte for byte.</p>
+        <dl class="info-grid">
+          <dt>Title</dt><dd>seekr-inkling-2-small · ClaudeCode · Seekr</dd>
+          <dt>Version</dt><dd>1.0.0</dd>
+          <dt>Model</dt><dd>seekr-inkling-2-small</dd>
+          <dt>Code agent</dt><dd>ClaudeCode</dd>
+          <dt>Model platform</dt><dd>Seekr</dd>
+          <dt>Engine</dt><dd>jungle-engine/1.0.0</dd>
+          <dt>Runtime</dt><dd>wasm32-unknown-unknown + Component Model</dd>
+          <dt>Rules</dt><dd>desktop-jungle-v2<br /><span class="digest">a457bbc009e975a9eafe5ff1f8fa40ca2548f2a689b121c8c4ed99dd0f3fdc57</span></dd>
+          <dt>Source</dt><dd><a href="https://github.com/joemiaoov/seekr_cc_jungle" target="_blank" rel="noopener noreferrer">github.com/joemiaoov/seekr_cc_jungle</a></dd>
+        </dl>
+        <div class="arena-file">
+          <div class="arena-file-name" id="arenaFileName">seekr-inkling-2-small-claudecode-seekr-1.0.0.wasm</div>
+          <div class="arena-file-meta"><span id="arenaFileSize">…</span> · SHA-256</div>
+          <div class="arena-hash" id="arenaSha256">computing…</div>
+        </div>
+        <button class="btn-arena btn-arena-download" id="btnArenaDownload" type="button">Download .wasm</button>
+        <h3>Upload it to the Arena</h3>
+        <ol class="arena-steps">
+          <li>Open <a href="https://jungle-leaderboard.pages.dev/arena/upload/" target="_blank" rel="noopener noreferrer">jungle-leaderboard.pages.dev/arena/upload/</a> in your browser.</li>
+          <li>Choose the downloaded file, <code>seekr-inkling-2-small-claudecode-seekr-1.0.0.wasm</code>.</li>
+          <li>Wait for every admission stage to pass (the arena checks the component's contract, metadata and a smoke game).</li>
+          <li>Once admitted, choose <strong>Play</strong> to seat it on the left or right side of a match.</li>
+        </ol>
+        <p class="about-note">The file you download here is byte-identical to the one committed at <code>release/seekr-inkling-2-small-claudecode-seekr-1.0.0.wasm</code> in the repository — the SHA-256 above is the release checksum.</p>
+      </div>
+      <div class="modal-footer">
+        <button class="btn-primary" id="closeArena" type="button" style="width:auto;padding:9px 26px">Close</button>
       </div>
     </div>
   </div>

@@ -32,6 +32,8 @@ const firstYou = $('firstYou');
 const firstAi = $('firstAi');
 const difficultyPills = Array.from(document.querySelectorAll('.difficulty-pill'));
 const statusDot = statusbar.querySelector('.dot');
+const loadingOverlay = $('loadingOverlay');
+const loadingStatus = $('loadingStatus');
 
 // ------------------------------------------------------------- game state
 let engine = null;           // direct engine (fallback when worker unavailable)
@@ -99,17 +101,47 @@ function startWorker(bytes) {
     w.addEventListener('message', onMessage);
     w.addEventListener('error', onError);
     // Hand over a *copy* of the bytes; the main-thread fallback keeps its own.
-    w.postMessage({ type: 'init', wasmBytes: bytes.slice(0) }, [bytes.slice(0)]);
+    w.postMessage({ type: 'init', wasmBytes: bytes.slice(0), humanFirst }, [bytes.slice(0)]);
   });
 }
 
 // ------------------------------------------------------- engine plumbing
 // Thin RPC layer. Whichever path is active (worker or direct), callers use
 // the same promise API.
+let reqSeq = 0;
+const inflight = [];               // FIFO of in-flight reqIds
+const inflightKinds = new Map();   // reqId -> message type
+
+function sendWorker(msg) {
+  const reqId = ++reqSeq;
+  inflight.push(reqId);
+  inflightKinds.set(reqId, msg.type);
+  worker.postMessage({ ...msg, reqId });
+}
+
+function takePending(reqId) {
+  if (typeof reqId !== 'number') return null;
+  const idx = inflight.indexOf(reqId);
+  if (idx === -1) return null; // stale: superseded by a newer request
+  inflight.splice(idx, 1);
+  const kind = inflightKinds.get(reqId);
+  inflightKinds.delete(reqId);
+  return kind || null;
+}
+
+// Drop every outstanding request (new game / undo invalidates them). Any
+// late response then finds no matching reqId and is ignored.
+function invalidatePending() {
+  inflight.length = 0;
+  inflightKinds.clear();
+  pendingPreMove = null;
+  thinking = false;
+}
+
 const rpc = {
   async newGame(first) {
     if (worker) {
-      worker.postMessage({ type: 'newGame', humanFirst: first });
+      sendWorker({ type: 'newGame', humanFirst: first });
       return; // response arrives via handleWorkerMessage
     }
     engine.reset(first);
@@ -117,7 +149,7 @@ const rpc = {
   },
   async applyMove(move) {
     if (worker) {
-      worker.postMessage({ type: 'apply', move });
+      sendWorker({ type: 'apply', move });
       return;
     }
     const raw = engine.makeMove(move.from.col, move.from.row, move.to.col, move.to.row);
@@ -130,11 +162,18 @@ const rpc = {
   },
   async aiMove(diff) {
     if (worker) {
-      worker.postMessage({ type: 'aiMove', difficulty: diff });
+      sendWorker({ type: 'aiMove', difficulty: diff });
       return;
     }
     const result = JSON.parse(engine.aiMove(diff));
     handleAiResult(result);
+  },
+  async undo() {
+    if (worker) {
+      sendWorker({ type: 'undo', mode: 'human' });
+      return;
+    }
+    applyUndoResult(engine.undo('human'));
   },
 };
 
@@ -443,19 +482,31 @@ function applyEngineState(nextState, opts = {}) {
   }
   finishAfterStateChange();
   // Signal that the app has rendered its first engine state (used by smoke tests).
-  document.body.dataset.ready = '1';
+  if (!document.body.dataset.ready) {
+    document.body.dataset.ready = '1';
+    finishLoading();
+  }
 }
 
 function handleWorkerMessage(event) {
   const msg = event.data || {};
+  const kind = takePending(msg.reqId);
+  // No reqId match -> the request was superseded by a newer one (e.g. a new
+  // game started while the AI was thinking). Drop the stale reply silently.
+  if (kind === null) return;
   if (msg.type === 'state') {
-    const prev = pendingPreMove || state;
+    const prev = kind === 'apply' ? (pendingPreMove || state) : null;
     pendingPreMove = null;
     applyEngineState(msg.state, { prev });
     return;
   }
   if (msg.type === 'moved') {
-    handleAiResult({ state: msg.state });
+    thinking = false;
+    applyEngineState(msg.state, { prev: state });
+    return;
+  }
+  if (msg.type === 'undo') {
+    applyUndoResult(msg.undone ? msg.state : null);
     return;
   }
   if (msg.type === 'error') {
@@ -466,13 +517,32 @@ function handleWorkerMessage(event) {
   }
 }
 
+// Shared undo path for worker and direct engine. `raw` is a state JSON
+// string, an already-parsed object, or null when there is nothing to undo.
+function applyUndoResult(raw) {
+  thinking = false;
+  pendingPreMove = null;
+  if (!raw) {
+    setStatus('Nothing to undo yet.', null);
+    return;
+  }
+  const restored = typeof raw === 'string' ? JSON.parse(raw) : raw;
+  if (aiVsAi) {
+    aiVsAi = false;
+    saveSetting('aiVsAi', false);
+    syncSettingsUI();
+  }
+  applyEngineState(restored, { prev: null });
+  setStatus('Undone. Your move.', null);
+}
+
 async function handleHumanMove(fromCol, fromRow, toCol, toRow) {
   if (!state || state.isGameOver || isAiTurn() || thinking) return;
   const move = { from: { col: fromCol, row: fromRow }, to: { col: toCol, row: toRow } };
   const prev = state;
   if (worker) {
     pendingPreMove = prev;
-    worker.postMessage({ type: 'apply', move });
+    sendWorker({ type: 'apply', move });
     return;
   }
   const raw = engine.makeMove(fromCol, fromRow, toCol, toRow);
@@ -485,6 +555,13 @@ async function handleHumanMove(fromCol, fromRow, toCol, toRow) {
 }
 
 let pendingPreMove = null;
+
+// Undo: restore the last full round (human + AI reply). In AI-vs-AI mode
+// this also drops back to human-vs-AI so the human can take over.
+function undoFromUi() {
+  if (thinking) return; // an AI reply is in flight; it will be invalidated
+  void rpc.undo();
+}
 
 // ──────────────────────────────────────────────────────────────── modal
 function openModal(el) {
@@ -507,13 +584,72 @@ document.addEventListener('keydown', (event) => {
 });
 $('btnRules').addEventListener('click', () => openModal($('rulesModal')));
 $('btnAbout').addEventListener('click', () => openModal($('aboutModal')));
+$('btnArena').addEventListener('click', () => openModal($('arenaModal')));
+$('btnArenaFromAbout').addEventListener('click', () => {
+  closeModal($('aboutModal'));
+  openModal($('arenaModal'));
+});
 $('closeRules').addEventListener('click', () => closeModal($('rulesModal')));
 $('closeAbout').addEventListener('click', () => closeModal($('aboutModal')));
+$('closeArena').addEventListener('click', () => closeModal($('arenaModal')));
 $('gameOverClose').addEventListener('click', () => closeModal($('gameOverModal')));
 $('gameOverNewGame').addEventListener('click', () => {
   closeModal($('gameOverModal'));
   startNewGame();
 });
+
+// ───────────────────────────────────────────────── Arena .wasm download
+// The standalone build embeds the exact release Arena component (base64) plus
+// its filename, size and SHA-256, injected by tools/build.mjs. On the plain
+// web/ tree (no injection) the button explains that the file ships with the
+// release instead of failing silently.
+const ARENA_FILE_NAME = window.__JUNGLE_ARENA_FILENAME || 'seekr-inkling-2-small-claudecode-seekr-1.0.0.wasm';
+const ARENA_SHA256 = window.__JUNGLE_ARENA_SHA256 || '';
+const ARENA_SIZE = Number(window.__JUNGLE_ARENA_SIZE || 0);
+const ARENA_BASE64 = window.__JUNGLE_ARENA_WASM_BASE64 || '';
+
+function formatBytes(n) {
+  if (!Number.isFinite(n) || n <= 0) return 'size unavailable';
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(2)} MiB (${n.toLocaleString('en-US')} bytes)`;
+}
+
+function renderArenaMeta() {
+  const nameEl = $('arenaFileName');
+  const sizeEl = $('arenaFileSize');
+  const hashEl = $('arenaSha256');
+  if (nameEl) nameEl.textContent = ARENA_FILE_NAME;
+  if (sizeEl) sizeEl.textContent = formatBytes(ARENA_SIZE);
+  if (hashEl) hashEl.textContent = ARENA_SHA256 || 'SHA-256 shown inside the release build';
+}
+renderArenaMeta();
+
+function base64ToBytes(b64) {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+function downloadArenaWasm() {
+  if (!ARENA_BASE64) {
+    setStatus('The release build embeds the Arena .wasm; run tools/build.mjs to produce it.', 'over');
+    return;
+  }
+  const bytes = base64ToBytes(ARENA_BASE64);
+  const blob = new Blob([bytes], { type: 'application/wasm' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = ARENA_FILE_NAME;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+  setStatus(`Downloading ${ARENA_FILE_NAME} (${formatBytes(bytes.length)})`, null);
+}
+$('btnArenaDownload').addEventListener('click', downloadArenaWasm);
 
 // ──────────────────────────────────────────────────────── new game / boot
 function syncSettingsUI() {
@@ -532,12 +668,11 @@ function cancelPendingAi() {
     clearTimeout(aiTimer);
     aiTimer = 0;
   }
-  thinking = false;
-  pendingPreMove = null;
+  invalidatePending();
 }
 
 async function startNewGame() {
-  cancelPendingAi();
+  cancelPendingAi(); // clears timers + in-flight worker request tracking
   board.setLastMove(null);
   board.clearSelection();
   try {
@@ -588,6 +723,8 @@ function isTypingTarget(el) {
 // ── toolbar + controls wiring
 $('btnNewGame').addEventListener('click', () => startNewGame());
 $('btnNewGame2').addEventListener('click', () => startNewGame());
+$('btnUndo').addEventListener('click', () => undoFromUi());
+$('btnUndo2').addEventListener('click', () => undoFromUi());
 $('btnFlip').addEventListener('click', () => setFlipped(!flipped));
 
 for (const pill of difficultyPills) {
@@ -617,6 +754,9 @@ document.addEventListener('keydown', (event) => {
   } else if (key === 'f') {
     event.preventDefault();
     setFlipped(!flipped);
+  } else if (key === 'z') {
+    event.preventDefault();
+    undoFromUi();
   }
 });
 
@@ -634,15 +774,28 @@ window.__jungleDebug = {
 };
 
 // ── boot
+function setLoading(text) {
+  if (loadingStatus) loadingStatus.textContent = text;
+}
+function finishLoading() {
+  if (!loadingOverlay) return;
+  loadingOverlay.classList.add('done');
+  const node = loadingOverlay;
+  setTimeout(() => { if (node.parentNode) node.parentNode.removeChild(node); }, 600);
+}
+
 (async function boot() {
   setStatus('Loading engine…', 'busy');
+  setLoading('Loading engine…');
   let bytes;
   try {
     bytes = await loadWasmBytes();
   } catch (err) {
     setStatus(`Failed to load the chess engine: ${err && err.message ? err.message : err}`, 'over');
+    setLoading('Failed to load the engine.');
     return;
   }
+  setLoading('Starting engine…');
   try {
     worker = await startWorker(bytes);
     worker.addEventListener('message', handleWorkerMessage);
@@ -657,9 +810,11 @@ window.__jungleDebug = {
       engine = await startMainThreadEngine(bytes);
     } catch (fallbackErr) {
       setStatus(`Failed to start the chess engine: ${fallbackErr && fallbackErr.message ? fallbackErr.message : fallbackErr}`, 'over');
+      setLoading('Failed to start the engine.');
       return;
     }
   }
+  setLoading('Starting a new game…');
   syncSettingsUI();
   await startNewGame();
 })();

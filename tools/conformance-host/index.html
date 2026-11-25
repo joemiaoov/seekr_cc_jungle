@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Jungle Arena — Conformance Host</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 24px;
+    background: #10131a;
+    color: #d8dee9;
+    font: 14px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  h1 { font-size: 18px; margin: 0 0 4px; color: #eceff4; }
+  p.lede { margin: 0 0 16px; color: #9aa4b2; max-width: 70ch; }
+  code { color: #88c0d0; }
+  #log {
+    white-space: pre-wrap;
+    background: #161a24;
+    border: 1px solid #2a3040;
+    border-radius: 8px;
+    padding: 12px 14px;
+    min-height: 60vh;
+    max-height: 75vh;
+    overflow: auto;
+  }
+  .pass { color: #a3be8c; }
+  .fail { color: #bf616a; font-weight: 700; }
+  .section { color: #ebcb8b; }
+</style>
+</head>
+<body>
+<h1>Jungle Arena — Conformance Host</h1>
+<p class="lede">
+  Opens the exact release binary <code>release/seekr-inkling-2-small-claudecode-seekr-1.0.0.wasm</code>
+  (transpiled in-tree by <code>jco</code>), supplies <code>display.present</code>, and orchestrates
+  full matches against the bundled fixture opponent using the canonical <code>desktop-jungle-v2</code> rules.
+  The release component and the fixture opponent run in isolated instances.
+</p>
+<pre id="log">starting…</pre>
+<script type="module" src="./host.js"></script>
+</body>
+</html>

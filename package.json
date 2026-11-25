@@ -7,9 +7,15 @@
     "build": "node tools/build.mjs",
     "serve": "node tools/serve.mjs",
     "start": "node tools/serve.mjs",
-    "test": "cargo test --manifest-path web/engine/Cargo.toml"
+    "test": "cargo test --manifest-path web/engine/Cargo.toml",
+    "conformance": "node tools/conformance.mjs",
+    "strength": "node tools/strength.mjs",
+    "parity": "node tools/parity.mjs",
+    "shots": "node tools/shots.mjs"
   },
   "devDependencies": {
+    "@bytecodealliance/jco-transpile": "0.24.0",
     "puppeteer-core": "^25.18.1"
-  }
+  },
+  "type": "module"
 }

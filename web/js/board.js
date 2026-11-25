@@ -46,6 +46,7 @@ const COLORS = {
 };
 
 const EMOJI = { r: '🐭', c: '🐱', d: '🐶', w: '🐺', p: '🐆', t: '🐯', l: '🦁', e: '🐘' };
+const NAME = { r: 'RAT', c: 'CAT', d: 'DOG', w: 'WOLF', p: 'LEOPARD', t: 'TIGER', l: 'LION', e: 'ELEPHANT' };
 const RANK_NUMERAL = { r: '1', c: '2', d: '3', w: '4', p: '5', t: '6', l: '7', e: '8' };
 const CJK_FONT = '"Microsoft YaHei","PingFang SC","Noto Sans CJK SC",sans-serif';
 const EMOJI_FONT = '"Segoe UI Emoji","Apple Color Emoji","Noto Color Emoji",sans-serif';
@@ -774,20 +775,29 @@ export class Board {
     ctx.arc(cx, cy, faceR, 0, Math.PI * 2);
     ctx.fill();
 
-    // Animal glyph with soft shadow.
+    // Animal glyph with soft shadow, shifted up to make room for the name.
     const glyph = EMOJI[type] || '?';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.font = `${Math.floor(s * 0.46)}px ${EMOJI_FONT}`;
+    ctx.font = `${Math.floor(s * 0.4)}px ${EMOJI_FONT}`;
     ctx.fillStyle = 'rgba(0, 0, 0, 0.59)';
-    ctx.fillText(glyph, cx, cy + s * 0.018);
+    ctx.fillText(glyph, cx, cy - s * 0.085);
     ctx.fillStyle = COLORS.pieceText;
-    ctx.fillText(glyph, cx, cy);
+    ctx.fillText(glyph, cx, cy - s * 0.1);
 
-    // Rank badge, bottom-right.
+    // English animal name — readable on both piece colors.
+    const name = NAME[type] || '';
+    const nameSize = Math.floor(s * (name.length > 5 ? 0.088 : 0.105));
+    ctx.font = `700 ${nameSize}px Georgia, "Times New Roman", serif`;
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
+    ctx.fillText(name, cx, cy + s * 0.205 + 1);
+    ctx.fillStyle = COLORS.pieceText;
+    ctx.fillText(name, cx, cy + s * 0.2);
+
+    // Rank badge, top-right.
     const badgeR = s * 0.115;
     const bx = cx + faceR * 0.62;
-    const by = cy + faceR * 0.62;
+    const by = cy - faceR * 0.62;
     const badgeGrad = ctx.createRadialGradient(bx, by - badgeR * 0.3, 0, bx, by - badgeR * 0.3, badgeR * 1.2);
     badgeGrad.addColorStop(0, '#2a2118');
     badgeGrad.addColorStop(1, '#120d07');

@@ -15,6 +15,9 @@ Jungle — the classic Chinese animal board game — built from one repository a
 
 Both are built from the same Rust engine with one command: `npm run build`.
 
+**Play it now: <https://seekr-jungle.pages.dev/>** (Cloudflare Pages, always
+serves the current `release/` build).
+
 **Identity (as reported by the component's `info()`):**
 
 | Field | Value |
@@ -30,8 +33,9 @@ Both are built from the same Rust engine with one command: `npm run build`.
 
 ### Play the game
 
-- **Easiest**: open `release/index.html` directly in a browser — it is a single
-  self-contained file. No server, no build, no network.
+- **Online**: <https://seekr-jungle.pages.dev/> — hosted on Cloudflare Pages.
+- **Easiest offline**: open `release/index.html` directly in a browser — it is
+  a single self-contained file. No server, no build, no network.
 - Or serve the repo root and browse to `/release/index.html`:
 
   ```bash
@@ -78,6 +82,32 @@ preamble; `wasm-tools component wit` shows exactly one import
 size ≤ 24 MiB; the page inlines everything (no external fetches — the only
 external references are the GitHub and Arena links, which are anchors, never
 fetched resources).
+
+## Hosting (Cloudflare Pages)
+
+The site is deployed to Cloudflare Pages as project **`seekr-jungle`** and is
+live at <https://seekr-jungle.pages.dev/>. Deploying is a manual step — there
+is no CI deploy — and publishes exactly what is in `release/`:
+
+```bat
+deploy-cloudflare.bat              REM rebuild, then deploy to production
+deploy-cloudflare.bat --no-build   REM deploy release/ as-is (what was used)
+```
+
+or with wrangler directly:
+
+```bash
+npx wrangler pages deploy release --project-name=seekr-jungle
+```
+
+Requires a Cloudflare login (`npx wrangler login`) the first time, or a
+`CLOUDFLARE_API_TOKEN` for CI. Deploys are per-`release/` byte-identical:
+whatever you deploy is exactly what `sha256sum -c SHA256.txt` verifies. Note
+that `release/README.md` and `release/SHA256.txt` are also served publicly
+(`/README.md`, `/SHA256.txt`) — both are meant to be public.
+
+Current deployment: `43ecc546.seekr-jungle.pages.dev` (production branch
+`main`), replacing the previous deployment from commit `0deb2a7`.
 
 ## Build from source
 
@@ -222,7 +252,9 @@ Component contract: [`wit/jungle.wit`](wit/jungle.wit).
 │   ├── STRENGTH.md
 │   └── screenshots/
 ├── jungle_prompt.md          # the original product brief
-└── ARCHITECTURE.md           # design notes
+├── ARCHITECTURE.md           # design notes
+├── deploy-cloudflare.bat     # deploy release/ to Cloudflare Pages
+└── package.json              # npm scripts (build/serve/conformance/...)
 ```
 
 ## Milestones
@@ -234,6 +266,7 @@ Component contract: [`wit/jungle.wit`](wit/jungle.wit).
 | 3. Strength report | ✅ see [docs/STRENGTH.md](docs/STRENGTH.md) |
 | 4. Cross-build parity (native vs component) | ✅ `npm run parity` |
 | 5. End-to-end verification (screenshots, file://, hashes, browsers) | ✅ Chromium/Chrome; smoke green on http and file:// |
+| 5a. Web deploy | ✅ Cloudflare Pages — <https://seekr-jungle.pages.dev/> (deployment `43ecc546`) |
 | 6. Arena upload | ❌ **Deliberately not performed** — upload requires the owner's go-ahead. The binary is built, hash-pinned and admission-tested; see "Upload the Arena entrant" above. |
 
 ## Credits
@@ -248,6 +281,7 @@ Component contract: [`wit/jungle.wit`](wit/jungle.wit).
 - [Jungle (board game) — Wikipedia](https://en.wikipedia.org/wiki/Jungle_(board_game))
 - [Seekr](https://www.seekr.com/) · [SeekrFlow documentation](https://docs.seekr.com/flow/what-is-seekrflow)
 - [Jungle Arena](https://jungle-leaderboard.pages.dev/arena/)
+- [Seekr Jungle on Cloudflare Pages](https://seekr-jungle.pages.dev/)
 
 ## License
 
